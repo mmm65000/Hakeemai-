@@ -1,0 +1,6 @@
+{
+  "name": "HAKEEM AI — نظام حكيم الذكي لإدارة العيادات",
+  "description": "نظام SaaS متكامل ومتعدد العيادات لإدارة المراكز الطبية والمرضى والسجلات الطبية الإلكترونية والمواعيد والمحاسبة والصيدلية مدعوم بالذكاء الاصطناعي.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

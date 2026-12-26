@@ -1,0 +1,83 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-hakeem-navy: #173D5A;
+  --color-hakeem-navy-dark: #102B40;
+  --color-hakeem-teal: #4DB7BD;
+  --color-hakeem-teal-dark: #38989E;
+  --color-hakeem-bg: #F4F7FA;
+  --color-hakeem-text: #253746;
+  --color-hakeem-success: #22A06B;
+  --color-hakeem-warning: #E6A23C;
+  --color-hakeem-danger: #DC5252;
+
+  --font-display: "Cairo", "IBM Plex Sans Arabic", sans-serif;
+  --font-sans: "IBM Plex Sans Arabic", "Cairo", sans-serif;
+  --font-mono: "IBM Plex Mono", "IBM Plex Sans Arabic", "Cairo", monospace;
+}
+
+@layer base {
+  html, body {
+    font-family: var(--font-sans);
+    color: #253746;
+    background-color: #F4F7FA;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  html.dark {
+    color: #F1F5F9;
+    background-color: #0B1520;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #4DB7BD;
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.bidi-ltr {
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .print-container {
+    display: block !important;
+    background: #FFFFFF !important;
+    color: #000000 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  body, html {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+}
