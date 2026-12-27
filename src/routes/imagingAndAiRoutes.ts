@@ -1,0 +1,1442 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { db } from '../db/index.ts';
+import {
+  aiAuditLogs,
+  aiGeneratedImages,
+  aiModelValidations,
+  aiModelVersions,
+  aiModels,
+  aiRequests,
+  aiResults,
+  clinicalEvidence,
+  clinicalRecommendations,
+  doctorApprovals,
+  doctors,
+  imagingAnnotations,
+  imagingStudies,
+  medicalImages,
+  medicalSpecialties,
+  patients,
+  specialtyExaminations,
+} from '../db/schema.ts';
+import {
+  requireAnyPermission,
+  requireAuth,
+  requirePermission,
+  requireTenant,
+  type AuthRequest,
+} from '../middleware/auth.ts';
+import {
+  parsePositiveInt,
+  rejectCrossTenantPayload,
+  verifyDoctorInTenant,
+  verifyPatientInTenant,
+} from '../utils/tenantGuard.ts';
+import { hasPermission } from '../utils/clinicalLogic.ts';
+import {
+  ALLOWED_IMAGING_MODALITIES,
+  ALLOWED_SMILE_SIMULATION_TYPES,
+  MANDATORY_SIMULATION_WATERMARK,
+  enforceSimulationWatermark,
+  validateMedicalImageUpload,
+} from '../utils/aiGovernanceLogic.ts';
+import { ensureClinicSpecialtiesInitialized } from '../db/seedSpecialties.ts';
+import { recordAuditLog } from '../services/auditService.ts';
+import {
+  executeAiSmileDesignAnalysis,
+  executeImagingGovernanceOrAssist,
+  executeSpecialtyClinicalCopilot,
+  reviewAiResultByPhysician,
+} from '../services/hakeemAiEngine.ts';
+
+export const imagingAndAiRouter = Router();
+
+// Enforce authentication, active clinic tenant isolation, and anti-tenant-injection on every route
+imagingAndAiRouter.use(requireAuth, requireTenant, rejectCrossTenantPayload);
+
+// ============================================================================
+// 1. MEDICAL IMAGING CENTER ENDPOINTS (/api/imaging/*)
+// ============================================================================
+
+const createImagingStudySchema = z.object({
+  patientId: z.number().int().positive(),
+  doctorId: z.number().int().positive().nullable().optional(),
+  specialtyCode: z.string().trim().min(2).max(60).nullable().optional(),
+  examinationId: z.number().int().positive().nullable().optional(),
+  modality: z.enum(ALLOWED_IMAGING_MODALITIES),
+  bodyRegion: z.string().trim().min(2).max(160),
+  studyTitle: z.string().trim().min(3).max(220),
+  clinicalIndication: z.string().trim().max(600).nullable().optional(),
+  imageCategory: z
+    .enum(['ORIGINAL_CLINICAL', 'SMILE_PHOTO', 'INTRAORAL_PHOTO', 'RADIOGRAPH', 'DICOM_FRAME'])
+    .default('ORIGINAL_CLINICAL'),
+  fileName: z.string().trim().min(1).max(220),
+  mimeType: z.string().trim().min(3).max(80),
+  contentDataUrl: z.string().trim().min(20),
+  widthPx: z.number().int().positive().max(12000).nullable().optional(),
+  heightPx: z.number().int().positive().max(12000).nullable().optional(),
+  metadataJson: z.record(z.string(), z.unknown()).optional(),
+});
+
+// GET /api/imaging/studies — List clinic's imaging studies with primary image & counts
+imagingAndAiRouter.get(
+  '/imaging/studies',
+  requirePermission('emr:read'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      await ensureClinicSpecialtiesInitialized(tenantId);
+
+      const patientIdFilter = req.query['patientId']
+        ? parsePositiveInt(req.query['patientId'])
+        : null;
+      const specialtyCodeFilter =
+        typeof req.query['specialtyCode'] === 'string' && req.query['specialtyCode'].trim()
+          ? req.query['specialtyCode'].trim().toUpperCase()
+          : null;
+      const modalityFilter =
+        typeof req.query['modality'] === 'string' && req.query['modality'].trim()
+          ? req.query['modality'].trim().toUpperCase()
+          : null;
+
+      if (req.query['patientId'] && !patientIdFilter) {
+        res.status(400).json({ error: 'معرف المريض غير صالح.' });
+        return;
+      }
+
+      if (patientIdFilter && !(await verifyPatientInTenant(tenantId, patientIdFilter))) {
+        res.status(404).json({ error: 'ملف المريض غير موجود في هذه العيادة.' });
+        return;
+      }
+
+      const conditions = [eq(imagingStudies.tenantId, tenantId)];
+      if (patientIdFilter) {
+        conditions.push(eq(imagingStudies.patientId, patientIdFilter));
+      }
+      if (modalityFilter) {
+        conditions.push(eq(imagingStudies.modality, modalityFilter));
+      }
+
+      if (specialtyCodeFilter) {
+        const [spec] = await db
+          .select({ id: medicalSpecialties.id })
+          .from(medicalSpecialties)
+          .where(eq(medicalSpecialties.code, specialtyCodeFilter))
+          .limit(1);
+        if (spec) {
+          conditions.push(eq(imagingStudies.medicalSpecialtyId, spec.id));
+        }
+      }
+
+      const studyRows = await db
+        .select({
+          study: imagingStudies,
+          patientName: patients.fullName,
+          patientMrn: patients.mrn,
+          doctorName: doctors.fullName,
+          specialtyCode: medicalSpecialties.code,
+          specialtyNameAr: medicalSpecialties.nameAr,
+          specialtyNameEn: medicalSpecialties.nameEn,
+        })
+        .from(imagingStudies)
+        .innerJoin(
+          patients,
+          and(eq(imagingStudies.patientId, patients.id), eq(patients.tenantId, tenantId)),
+        )
+        .leftJoin(
+          doctors,
+          and(eq(imagingStudies.doctorId, doctors.id), eq(doctors.tenantId, tenantId)),
+        )
+        .leftJoin(medicalSpecialties, eq(imagingStudies.medicalSpecialtyId, medicalSpecialties.id))
+        .where(and(...conditions))
+        .orderBy(desc(imagingStudies.studyDate), desc(imagingStudies.id));
+
+      const studyIds = studyRows.map((r) => r.study.id);
+      const imageRows =
+        studyIds.length > 0
+          ? await db
+              .select()
+              .from(medicalImages)
+              .where(
+                and(
+                  eq(medicalImages.tenantId, tenantId),
+                  inArray(medicalImages.studyId, studyIds),
+                ),
+              )
+          : [];
+
+      const imageIds = imageRows.map((img) => img.id);
+      const [annotationCounts, simCounts] = await Promise.all([
+        imageIds.length > 0
+          ? db
+              .select({
+                imageId: imagingAnnotations.imageId,
+                count: sql<number>`count(*)::int`,
+              })
+              .from(imagingAnnotations)
+              .where(
+                and(
+                  eq(imagingAnnotations.tenantId, tenantId),
+                  inArray(imagingAnnotations.imageId, imageIds),
+                ),
+              )
+              .groupBy(imagingAnnotations.imageId)
+          : Promise.resolve([]),
+        imageIds.length > 0
+          ? db
+              .select({
+                sourceImageId: aiGeneratedImages.sourceImageId,
+                count: sql<number>`count(*)::int`,
+              })
+              .from(aiGeneratedImages)
+              .where(
+                and(
+                  eq(aiGeneratedImages.tenantId, tenantId),
+                  inArray(aiGeneratedImages.sourceImageId, imageIds),
+                ),
+              )
+              .groupBy(aiGeneratedImages.sourceImageId)
+          : Promise.resolve([]),
+      ]);
+
+      const annMap = new Map(annotationCounts.map((a) => [a.imageId, a.count]));
+      const simMap = new Map(simCounts.map((s) => [s.sourceImageId, s.count]));
+      const imagesByStudy = new Map<number, typeof imageRows>();
+      for (const img of imageRows) {
+        const list = imagesByStudy.get(img.studyId) ?? [];
+        list.push(img);
+        imagesByStudy.set(img.studyId, list);
+      }
+
+      const studies = studyRows.map((row) => {
+        const imgs = imagesByStudy.get(row.study.id) ?? [];
+        const primary = imgs[0] ?? null;
+        const annotationsTotal = imgs.reduce((s, i) => s + (annMap.get(i.id) ?? 0), 0);
+        const simulationsTotal = imgs.reduce((s, i) => s + (simMap.get(i.id) ?? 0), 0);
+        return {
+          ...row.study,
+          patientName: row.patientName,
+          patientMrn: row.patientMrn,
+          doctorName: row.doctorName,
+          specialtyCode: row.specialtyCode,
+          specialtyNameAr: row.specialtyNameAr,
+          specialtyNameEn: row.specialtyNameEn,
+          imagesCount: imgs.length,
+          annotationsCount: annotationsTotal,
+          simulationsCount: simulationsTotal,
+          primaryImage: primary
+            ? {
+                id: primary.id,
+                imageCategory: primary.imageCategory,
+                fileName: primary.fileName,
+                mimeType: primary.mimeType,
+                widthPx: primary.widthPx,
+                heightPx: primary.heightPx,
+                contentDataUrl: primary.contentDataUrl,
+                qualityScore: primary.qualityScore,
+                qualityPassed: primary.qualityPassed,
+                isOriginal: primary.isOriginal,
+                sha256Checksum: primary.sha256Checksum,
+              }
+            : null,
+        };
+      });
+
+      res.json({ studies });
+    } catch (error) {
+      console.error('GET /api/imaging/studies error:', error);
+      res.status(500).json({ error: 'تعذر تحميل دراسات التصوير الطبي.' });
+    }
+  },
+);
+
+// POST /api/imaging/studies — Upload new original medical image & create study
+imagingAndAiRouter.post(
+  '/imaging/studies',
+  requirePermission('emr:write'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const ctx = req.authContext!;
+      const parsed = createImagingStudySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: 'بيانات دراسة التصوير غير مكتملة أو غير صالحة.',
+          details: parsed.error.issues,
+        });
+        return;
+      }
+
+      const data = parsed.data;
+
+      // Strict Multi-Tenant Ownership Verification (Anti-IDOR)
+      if (!(await verifyPatientInTenant(tenantId, data.patientId))) {
+        res.status(404).json({ error: 'ملف المريض غير موجود في هذه العيادة.' });
+        return;
+      }
+      if (data.doctorId && !(await verifyDoctorInTenant(tenantId, data.doctorId))) {
+        res.status(404).json({ error: 'الطبيب المحدد غير موجود في هذه العيادة.' });
+        return;
+      }
+      if (data.examinationId) {
+        const [exam] = await db
+          .select({ id: specialtyExaminations.id })
+          .from(specialtyExaminations)
+          .where(
+            and(
+              eq(specialtyExaminations.id, data.examinationId),
+              eq(specialtyExaminations.tenantId, tenantId),
+            ),
+          )
+          .limit(1);
+        if (!exam) {
+          res.status(404).json({ error: 'الفحص التخصصي المحدد غير موجود في هذه العيادة.' });
+          return;
+        }
+      }
+
+      // Validate Medical Image MIME, XSS Safety, Size, Checksum & Clinical Resolution Quality
+      const imgValidation = validateMedicalImageUpload({
+        fileName: data.fileName,
+        mimeType: data.mimeType,
+        contentDataUrl: data.contentDataUrl,
+        widthPx: data.widthPx ?? null,
+        heightPx: data.heightPx ?? null,
+      });
+
+      if (!imgValidation.valid) {
+        res.status(400).json({
+          error: imgValidation.errorAr || 'فشل فحص سلامة وجودة الصورة الطبية المرفوعة.',
+          qualityStatus: imgValidation.qualityStatus,
+        });
+        return;
+      }
+
+      let medicalSpecialtyId: number | null = null;
+      if (data.specialtyCode) {
+        const [spec] = await db
+          .select({ id: medicalSpecialties.id })
+          .from(medicalSpecialties)
+          .where(eq(medicalSpecialties.code, data.specialtyCode.trim().toUpperCase()))
+          .limit(1);
+        medicalSpecialtyId = spec?.id ?? null;
+      }
+
+      const studyUid = `HKM-STD-${tenantId}-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`;
+
+      const [createdStudy] = await db
+        .insert(imagingStudies)
+        .values({
+          tenantId,
+          patientId: data.patientId,
+          doctorId: data.doctorId ?? null,
+          medicalSpecialtyId,
+          examinationId: data.examinationId ?? null,
+          studyUid,
+          modality: data.modality,
+          bodyRegion: data.bodyRegion,
+          studyTitle: data.studyTitle,
+          clinicalIndication: data.clinicalIndication ?? null,
+          status: 'UPLOADED',
+          qualityStatus: imgValidation.qualityStatus,
+        })
+        .returning();
+
+      const [createdImage] = await db
+        .insert(medicalImages)
+        .values({
+          tenantId,
+          studyId: createdStudy.id,
+          patientId: data.patientId,
+          medicalSpecialtyId,
+          imageCategory: data.imageCategory,
+          fileName: data.fileName,
+          mimeType: imgValidation.normalizedMimeType,
+          fileSizeBytes: imgValidation.estimatedByteSize,
+          widthPx: data.widthPx ?? null,
+          heightPx: data.heightPx ?? null,
+          storageKey: `tenant_${tenantId}/studies/${createdStudy.id}/${data.fileName}`,
+          contentDataUrl: data.contentDataUrl,
+          sha256Checksum: imgValidation.sha256Checksum,
+          metadataJson: {
+            ...(data.metadataJson ?? {}),
+            qualityReasonsAr: imgValidation.qualityReasonsAr,
+          },
+          qualityScore: String(imgValidation.qualityScore),
+          qualityPassed: imgValidation.qualityPassed,
+          isOriginal: true,
+          uploadedByUserId: ctx.userId,
+        })
+        .returning();
+
+      await recordAuditLog({
+        tenantId,
+        userId: ctx.userId,
+        actorEmail: ctx.email,
+        action: 'MEDICAL_IMAGE_UPLOADED',
+        entityType: 'IMAGING_STUDY',
+        entityId: createdStudy.id,
+        metadata: {
+          patientId: data.patientId,
+          modality: data.modality,
+          imageId: createdImage.id,
+          qualityStatus: imgValidation.qualityStatus,
+          sha256Checksum: imgValidation.sha256Checksum,
+        },
+        ipAddress: req.ip ?? null,
+      });
+
+      res.status(201).json({
+        study: createdStudy,
+        image: createdImage,
+        qualityInspection: imgValidation,
+      });
+    } catch (error) {
+      console.error('POST /api/imaging/studies error:', error);
+      res.status(500).json({ error: 'تعذر حفظ دراسة التصوير الطبي.' });
+    }
+  },
+);
+
+// GET /api/imaging/studies/:id — Detailed study view with original images, ROI annotations & linked simulations
+imagingAndAiRouter.get(
+  '/imaging/studies/:id',
+  requirePermission('emr:read'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const studyId = parsePositiveInt(req.params['id']);
+      if (!studyId) {
+        res.status(400).json({ error: 'معرف الدراسة غير صالح.' });
+        return;
+      }
+
+      const [studyRow] = await db
+        .select({
+          study: imagingStudies,
+          patientName: patients.fullName,
+          patientMrn: patients.mrn,
+          doctorName: doctors.fullName,
+          specialtyCode: medicalSpecialties.code,
+          specialtyNameAr: medicalSpecialties.nameAr,
+          specialtyNameEn: medicalSpecialties.nameEn,
+        })
+        .from(imagingStudies)
+        .innerJoin(
+          patients,
+          and(eq(imagingStudies.patientId, patients.id), eq(patients.tenantId, tenantId)),
+        )
+        .leftJoin(
+          doctors,
+          and(eq(imagingStudies.doctorId, doctors.id), eq(doctors.tenantId, tenantId)),
+        )
+        .leftJoin(medicalSpecialties, eq(imagingStudies.medicalSpecialtyId, medicalSpecialties.id))
+        .where(and(eq(imagingStudies.id, studyId), eq(imagingStudies.tenantId, tenantId)))
+        .limit(1);
+
+      if (!studyRow) {
+        res.status(404).json({ error: 'دراسة التصوير غير موجودة في هذه العيادة.' });
+        return;
+      }
+
+      const images = await db
+        .select()
+        .from(medicalImages)
+        .where(and(eq(medicalImages.studyId, studyId), eq(medicalImages.tenantId, tenantId)))
+        .orderBy(medicalImages.id);
+
+      const imageIds = images.map((i) => i.id);
+      const [annotations, generatedSimulations] = await Promise.all([
+        imageIds.length > 0
+          ? db
+              .select()
+              .from(imagingAnnotations)
+              .where(
+                and(
+                  eq(imagingAnnotations.tenantId, tenantId),
+                  inArray(imagingAnnotations.imageId, imageIds),
+                ),
+              )
+              .orderBy(imagingAnnotations.id)
+          : Promise.resolve([]),
+        imageIds.length > 0
+          ? db
+              .select()
+              .from(aiGeneratedImages)
+              .where(
+                and(
+                  eq(aiGeneratedImages.tenantId, tenantId),
+                  inArray(aiGeneratedImages.sourceImageId, imageIds),
+                ),
+              )
+              .orderBy(desc(aiGeneratedImages.createdAt))
+          : Promise.resolve([]),
+      ]);
+
+      res.json({
+        study: {
+          ...studyRow.study,
+          patientName: studyRow.patientName,
+          patientMrn: studyRow.patientMrn,
+          doctorName: studyRow.doctorName,
+          specialtyCode: studyRow.specialtyCode,
+          specialtyNameAr: studyRow.specialtyNameAr,
+          specialtyNameEn: studyRow.specialtyNameEn,
+        },
+        images,
+        annotations,
+        generatedSimulations,
+      });
+    } catch (error) {
+      console.error('GET /api/imaging/studies/:id error:', error);
+      res.status(500).json({ error: 'تعذر تحميل تفاصيل دراسة التصوير.' });
+    }
+  },
+);
+
+// PATCH /api/imaging/studies/:id/status — Update clinical review status of an imaging study
+imagingAndAiRouter.patch(
+  '/imaging/studies/:id/status',
+  requirePermission('emr:write'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const studyId = parsePositiveInt(req.params['id']);
+      if (!studyId) {
+        res.status(400).json({ error: 'معرف الدراسة غير صالح.' });
+        return;
+      }
+
+      const statusSchema = z.object({
+        status: z.enum(['UPLOADED', 'UNDER_REVIEW', 'REVIEWED']),
+      });
+      const parsed = statusSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'حالة المراجعة غير صالحة.' });
+        return;
+      }
+
+      const [updated] = await db
+        .update(imagingStudies)
+        .set({
+          status: parsed.data.status,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(imagingStudies.id, studyId), eq(imagingStudies.tenantId, tenantId)))
+        .returning();
+
+      if (!updated) {
+        res.status(404).json({ error: 'دراسة التصوير غير موجودة في هذه العيادة.' });
+        return;
+      }
+
+      res.json({ study: updated });
+    } catch (error) {
+      console.error('PATCH /api/imaging/studies/:id/status error:', error);
+      res.status(500).json({ error: 'تعذر تحديث حالة الدراسة.' });
+    }
+  },
+);
+
+const createAnnotationSchema = z.object({
+  label: z.string().trim().min(2).max(180),
+  annotationType: z.enum(['ROI_BOX', 'POLYGON', 'MEASUREMENT', 'TOOTH_MARKER', 'POINT']),
+  coordinatesJson: z.record(z.string(), z.unknown()),
+  measurementValue: z.number().min(0).max(9999).nullable().optional(),
+  measurementUnit: z.string().trim().max(24).nullable().optional(),
+  notes: z.string().trim().max(500).nullable().optional(),
+});
+
+// POST /api/imaging/images/:id/annotations — Add ROI / Tooth Marker / Measurement annotation
+imagingAndAiRouter.post(
+  '/imaging/images/:id/annotations',
+  requirePermission('emr:write'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const ctx = req.authContext!;
+      const imageId = parsePositiveInt(req.params['id']);
+      if (!imageId) {
+        res.status(400).json({ error: 'معرف الصورة الطبية غير صالح.' });
+        return;
+      }
+
+      const parsed = createAnnotationSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: 'بيانات العلامة التشريحية أو القياس غير صالحة.',
+          details: parsed.error.issues,
+        });
+        return;
+      }
+
+      const [img] = await db
+        .select()
+        .from(medicalImages)
+        .where(and(eq(medicalImages.id, imageId), eq(medicalImages.tenantId, tenantId)))
+        .limit(1);
+
+      if (!img) {
+        res.status(404).json({ error: 'الصورة الطبية غير موجودة في هذه العيادة.' });
+        return;
+      }
+
+      const [created] = await db
+        .insert(imagingAnnotations)
+        .values({
+          tenantId,
+          imageId: img.id,
+          authorType: 'DOCTOR',
+          label: parsed.data.label,
+          annotationType: parsed.data.annotationType,
+          coordinatesJson: parsed.data.coordinatesJson,
+          measurementValue:
+            parsed.data.measurementValue !== undefined && parsed.data.measurementValue !== null
+              ? String(parsed.data.measurementValue)
+              : null,
+          measurementUnit: parsed.data.measurementUnit ?? null,
+          notes: parsed.data.notes ?? null,
+          createdByUserId: ctx.userId,
+        })
+        .returning();
+
+      await db
+        .update(imagingStudies)
+        .set({ status: 'UNDER_REVIEW', updatedAt: new Date() })
+        .where(
+          and(
+            eq(imagingStudies.id, img.studyId),
+            eq(imagingStudies.tenantId, tenantId),
+            eq(imagingStudies.status, 'UPLOADED'),
+          ),
+        );
+
+      res.status(201).json({ annotation: created });
+    } catch (error) {
+      console.error('POST /api/imaging/images/:id/annotations error:', error);
+      res.status(500).json({ error: 'تعذر حفظ العلامة على الصورة الطبية.' });
+    }
+  },
+);
+
+// DELETE /api/imaging/annotations/:id — Delete tenant-owned annotation
+imagingAndAiRouter.delete(
+  '/imaging/annotations/:id',
+  requirePermission('emr:write'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const annotationId = parsePositiveInt(req.params['id']);
+      if (!annotationId) {
+        res.status(400).json({ error: 'معرف العلامة غير صالح.' });
+        return;
+      }
+
+      const [deleted] = await db
+        .delete(imagingAnnotations)
+        .where(
+          and(
+            eq(imagingAnnotations.id, annotationId),
+            eq(imagingAnnotations.tenantId, tenantId),
+          ),
+        )
+        .returning();
+
+      if (!deleted) {
+        res.status(404).json({ error: 'العلامة المحددة غير موجودة في هذه العيادة.' });
+        return;
+      }
+
+      res.json({ deletedId: deleted.id });
+    } catch (error) {
+      console.error('DELETE /api/imaging/annotations/:id error:', error);
+      res.status(500).json({ error: 'تعذر حذف العلامة.' });
+    }
+  },
+);
+
+// ============================================================================
+// 2. CENTRAL HAKEEM AI ENGINE & GOVERNANCE ENDPOINTS (/api/ai-engine/*)
+// ============================================================================
+
+// GET /api/ai-engine/overview — Model Governance Registry, Usage Stats, Recommendations & Audit Trail
+imagingAndAiRouter.get(
+  '/ai-engine/overview',
+  requireAnyPermission(['ai:use', 'emr:read', 'settings:read']),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const ctx = req.authContext!;
+      const canReadEmr = hasPermission(ctx.role, 'emr:read', ctx.permissions);
+
+      await ensureClinicSpecialtiesInitialized(tenantId);
+
+      const [modelsList, versionsList, validationsList, reqRows, resRows, simCountRows, auditRows] =
+        await Promise.all([
+          db.select().from(aiModels).orderBy(aiModels.id),
+          db.select().from(aiModelVersions).orderBy(desc(aiModelVersions.id)),
+          db.select().from(aiModelValidations).orderBy(desc(aiModelValidations.id)),
+          db
+            .select({
+              status: aiRequests.status,
+              workflowType: aiRequests.workflowType,
+            })
+            .from(aiRequests)
+            .where(eq(aiRequests.tenantId, tenantId)),
+          db
+            .select({
+              reviewStatus: aiResults.reviewStatus,
+            })
+            .from(aiResults)
+            .where(eq(aiResults.tenantId, tenantId)),
+          db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(aiGeneratedImages)
+            .where(eq(aiGeneratedImages.tenantId, tenantId)),
+          db
+            .select()
+            .from(aiAuditLogs)
+            .where(eq(aiAuditLogs.tenantId, tenantId))
+            .orderBy(desc(aiAuditLogs.createdAt), desc(aiAuditLogs.id))
+            .limit(40),
+        ]);
+
+      const models = modelsList.map((m) => {
+        const vers = versionsList
+          .filter((v) => v.modelId === m.id)
+          .map((v) => ({
+            ...v,
+            validations: validationsList.filter((val) => val.modelVersionId === v.id),
+          }));
+        return {
+          ...m,
+          versions: vers,
+        };
+      });
+
+      const usageStats = {
+        totalRequests: reqRows.length,
+        completedRequests: reqRows.filter((r) => r.status === 'COMPLETED').length,
+        blockedGovernanceRequests: reqRows.filter((r) => r.status === 'BLOCKED_UNVALIDATED').length,
+        pendingHumanReviews: resRows.filter((r) => r.reviewStatus === 'AI_SUGGESTION_PENDING')
+          .length,
+        approvedByDoctors: resRows.filter(
+          (r) => r.reviewStatus === 'DOCTOR_APPROVED' || r.reviewStatus === 'DOCTOR_EDITED',
+        ).length,
+        rejectedByDoctors: resRows.filter((r) => r.reviewStatus === 'DOCTOR_REJECTED').length,
+        savedSmileSimulations: simCountRows[0]?.count ?? 0,
+      };
+
+      let recommendations: Array<Record<string, unknown>> = [];
+      if (canReadEmr) {
+        const recRows = await db
+          .select({
+            rec: clinicalRecommendations,
+            result: aiResults,
+            patientName: patients.fullName,
+            patientMrn: patients.mrn,
+            specialtyCode: medicalSpecialties.code,
+            specialtyNameAr: medicalSpecialties.nameAr,
+            specialtyNameEn: medicalSpecialties.nameEn,
+          })
+          .from(clinicalRecommendations)
+          .innerJoin(
+            patients,
+            and(
+              eq(clinicalRecommendations.patientId, patients.id),
+              eq(patients.tenantId, tenantId),
+            ),
+          )
+          .leftJoin(
+            aiResults,
+            and(
+              eq(clinicalRecommendations.aiResultId, aiResults.id),
+              eq(aiResults.tenantId, tenantId),
+            ),
+          )
+          .leftJoin(
+            medicalSpecialties,
+            eq(clinicalRecommendations.medicalSpecialtyId, medicalSpecialties.id),
+          )
+          .where(eq(clinicalRecommendations.tenantId, tenantId))
+          .orderBy(desc(clinicalRecommendations.createdAt), desc(clinicalRecommendations.id))
+          .limit(30);
+
+        const recIds = recRows.map((r) => r.rec.id);
+        const evidenceRows =
+          recIds.length > 0
+            ? await db
+                .select()
+                .from(clinicalEvidence)
+                .where(
+                  and(
+                    eq(clinicalEvidence.tenantId, tenantId),
+                    inArray(clinicalEvidence.recommendationId, recIds),
+                  ),
+                )
+            : [];
+
+        const evByRec = new Map<number, typeof evidenceRows>();
+        for (const ev of evidenceRows) {
+          const list = evByRec.get(ev.recommendationId) ?? [];
+          list.push(ev);
+          evByRec.set(ev.recommendationId, list);
+        }
+
+        recommendations = recRows.map((r) => ({
+          id: r.rec.id,
+          aiResultId: r.rec.aiResultId,
+          patientId: r.rec.patientId,
+          patientName: r.patientName,
+          patientMrn: r.patientMrn,
+          specialtyCode: r.specialtyCode ?? 'INTERNAL_MEDICINE',
+          specialtyNameAr: r.specialtyNameAr ?? 'عام',
+          specialtyNameEn: r.specialtyNameEn ?? 'General',
+          title: r.rec.title,
+          recommendationText: r.rec.recommendationText,
+          basisOfRecommendation: r.rec.basisOfRecommendation,
+          uncertaintyLevel: r.rec.uncertaintyLevel,
+          missingInfoText: r.rec.missingInfoText,
+          reviewStatus: r.rec.reviewStatus,
+          resultReviewStatus: r.result?.reviewStatus ?? 'AI_SUGGESTION_PENDING',
+          confidenceScore: r.result?.confidenceScore ?? '0.78',
+          uncertaintyNotes: r.result?.uncertaintyNotes ?? null,
+          structuredOutputJson: r.result?.structuredOutputJson ?? {},
+          evidence: evByRec.get(r.rec.id) ?? [],
+          createdAt: r.rec.createdAt,
+        }));
+      }
+
+      const sanitizedAuditLogs = auditRows.map((log) => ({
+        id: log.id,
+        specialtyCode: log.specialtyCode,
+        action: log.action,
+        modelProvider: log.modelProvider,
+        modelVersion: log.modelVersion,
+        safetyCheckStatus: log.safetyCheckStatus,
+        patientId: canReadEmr ? log.patientId : null,
+        metadataJson: canReadEmr ? log.metadataJson : { redactedClinicalMetadata: true },
+        createdAt: log.createdAt,
+      }));
+
+      res.json({
+        models,
+        usageStats,
+        clinicalRestricted: !canReadEmr,
+        recommendations,
+        auditLogs: sanitizedAuditLogs,
+      });
+    } catch (error) {
+      console.error('GET /api/ai-engine/overview error:', error);
+      res.status(500).json({ error: 'تعذر تحميل بيانات محرك الذكاء الطبي.' });
+    }
+  },
+);
+
+// POST /api/ai-engine/clinical-copilot — Execute Explainable Multi-Specialty Clinical Copilot
+const clinicalCopilotSchema = z.object({
+  patientId: z.number().int().positive(),
+  specialtyCode: z.string().trim().min(2).max(60),
+  examinationId: z.number().int().positive().nullable().optional(),
+  clinicalQuestion: z.string().trim().min(5).max(2000),
+  language: z.enum(['ar', 'en']).optional(),
+});
+
+imagingAndAiRouter.post(
+  '/ai-engine/clinical-copilot',
+  requirePermission('emr:read'),
+  requirePermission('ai:use'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const ctx = req.authContext!;
+      const parsed = clinicalCopilotSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: 'بيانات استفسار المساعد السريري غير مكتملة.',
+          details: parsed.error.issues,
+        });
+        return;
+      }
+
+      if (!(await verifyPatientInTenant(tenantId, parsed.data.patientId))) {
+        res.status(404).json({ error: 'ملف المريض غير موجود في هذه العيادة.' });
+        return;
+      }
+
+      if (parsed.data.examinationId) {
+        const [exam] = await db
+          .select({ id: specialtyExaminations.id })
+          .from(specialtyExaminations)
+          .where(
+            and(
+              eq(specialtyExaminations.id, parsed.data.examinationId),
+              eq(specialtyExaminations.tenantId, tenantId),
+            ),
+          )
+          .limit(1);
+        if (!exam) {
+          res.status(404).json({ error: 'الفحص التخصصي المحدد غير موجود في هذه العيادة.' });
+          return;
+        }
+      }
+
+      const output = await executeSpecialtyClinicalCopilot({
+        tenantId,
+        ctx,
+        patientId: parsed.data.patientId,
+        specialtyCode: parsed.data.specialtyCode,
+        examinationId: parsed.data.examinationId ?? null,
+        clinicalQuestion: parsed.data.clinicalQuestion,
+        language: parsed.data.language ?? 'ar',
+        ipAddress: req.ip ?? null,
+      });
+
+      res.status(201).json(output);
+    } catch (error) {
+      console.error('POST /api/ai-engine/clinical-copilot error:', error);
+      res.status(502).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'تعذر تنفيذ تحليل المساعد السريري في الوقت الحالي.',
+      });
+    }
+  },
+);
+
+// POST /api/ai-engine/imaging-assist — Governed Imaging Safety Gate & Assistive Checklist
+const imagingAssistSchema = z.object({
+  studyId: z.number().int().positive(),
+  mode: z.enum(['SPECIALIST_DIAGNOSTIC', 'ASSISTIVE_CHECKLIST']),
+  requestedModelCode: z.string().trim().max(80).optional(),
+  language: z.enum(['ar', 'en']).optional(),
+});
+
+imagingAndAiRouter.post(
+  '/ai-engine/imaging-assist',
+  requirePermission('emr:read'),
+  requirePermission('ai:use'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const ctx = req.authContext!;
+      const parsed = imagingAssistSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'بيانات طلب مراجعة التصوير غير صالحة.' });
+        return;
+      }
+
+      const [study] = await db
+        .select({ id: imagingStudies.id })
+        .from(imagingStudies)
+        .where(and(eq(imagingStudies.id, parsed.data.studyId), eq(imagingStudies.tenantId, tenantId)))
+        .limit(1);
+
+      if (!study) {
+        res.status(404).json({ error: 'دراسة التصوير غير موجودة في هذه العيادة.' });
+        return;
+      }
+
+      const result = await executeImagingGovernanceOrAssist({
+        tenantId,
+        ctx,
+        studyId: parsed.data.studyId,
+        mode: parsed.data.mode,
+        requestedModelCode: parsed.data.requestedModelCode,
+        language: parsed.data.language ?? 'ar',
+        ipAddress: req.ip ?? null,
+      });
+
+      res.json(result);
+    } catch (error) {
+      console.error('POST /api/ai-engine/imaging-assist error:', error);
+      res.status(502).json({
+        error:
+          error instanceof Error ? error.message : 'تعذر تنفيذ فحص التصوير الطبي عبر المحرك.',
+      });
+    }
+  },
+);
+
+// ============================================================================
+// 3. HAKEEM DENTAL AI & AI SMILE DESIGN ENDPOINTS
+// ============================================================================
+
+const analyzeSmileDesignSchema = z.object({
+  patientId: z.number().int().positive(),
+  sourceImageId: z.number().int().positive(),
+  simulationType: z.enum(ALLOWED_SMILE_SIMULATION_TYPES),
+  targetTeeth: z.array(z.string().trim().min(2).max(4)).min(1).max(32),
+  requestedShade: z.string().trim().min(2).max(16).default('BL2'),
+  clinicalGoals: z.string().trim().max(500).optional(),
+  consentVerified: z.boolean(),
+  useAiClinicalNotes: z.boolean().default(false),
+  language: z.enum(['ar', 'en']).optional(),
+});
+
+// POST /api/ai-engine/smile-design/analyze — Run Smile Design Planning & Generate 3 Variation Parameters
+imagingAndAiRouter.post(
+  '/ai-engine/smile-design/analyze',
+  requirePermission('emr:write'),
+  requirePermission('ai:use'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const ctx = req.authContext!;
+      const parsed = analyzeSmileDesignSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: 'بيانات طلب تصميم الابتسامة غير مكتملة.',
+          details: parsed.error.issues,
+        });
+        return;
+      }
+
+      if (!parsed.data.consentVerified) {
+        res.status(400).json({
+          error:
+            'لا يمكن توليد محاكاة تصميم الابتسامة قبل تأكيد إقرار وموافقة المريض بأن المحاكاة توضيحية وغير مضمونة طبياً.',
+          code: 'CONSENT_REQUIRED',
+        });
+        return;
+      }
+
+      if (!(await verifyPatientInTenant(tenantId, parsed.data.patientId))) {
+        res.status(404).json({ error: 'ملف المريض غير موجود في هذه العيادة.' });
+        return;
+      }
+
+      const [sourceImg] = await db
+        .select({ id: medicalImages.id })
+        .from(medicalImages)
+        .where(
+          and(
+            eq(medicalImages.id, parsed.data.sourceImageId),
+            eq(medicalImages.tenantId, tenantId),
+            eq(medicalImages.patientId, parsed.data.patientId),
+          ),
+        )
+        .limit(1);
+
+      if (!sourceImg) {
+        res.status(404).json({ error: 'الصورة الأصلية المحددة غير موجودة في ملف هذا المريض.' });
+        return;
+      }
+
+      const output = await executeAiSmileDesignAnalysis({
+        tenantId,
+        ctx,
+        patientId: parsed.data.patientId,
+        sourceImageId: parsed.data.sourceImageId,
+        simulationType: parsed.data.simulationType,
+        targetTeeth: parsed.data.targetTeeth,
+        requestedShade: parsed.data.requestedShade,
+        clinicalGoals: parsed.data.clinicalGoals,
+        consentVerified: parsed.data.consentVerified,
+        useAiClinicalNotes: parsed.data.useAiClinicalNotes,
+        language: parsed.data.language ?? 'ar',
+        ipAddress: req.ip ?? null,
+      });
+
+      res.status(201).json(output);
+    } catch (error) {
+      console.error('POST /api/ai-engine/smile-design/analyze error:', error);
+      res.status(502).json({
+        error:
+          error instanceof Error ? error.message : 'تعذر تنفيذ تخطيط تصميم الابتسامة الرقمي.',
+      });
+    }
+  },
+);
+
+const saveSmileSimulationSchema = z.object({
+  patientId: z.number().int().positive(),
+  sourceImageId: z.number().int().positive(),
+  aiRequestId: z.number().int().positive().nullable().optional(),
+  simulationType: z.enum(ALLOWED_SMILE_SIMULATION_TYPES),
+  targetTeeth: z.array(z.string().trim().min(2).max(4)).min(1).max(32),
+  parametersJson: z.record(z.string(), z.unknown()),
+  generatedDataUrl: z.string().trim().min(40),
+  doctorNotes: z.string().trim().max(800).nullable().optional(),
+  consentVerified: z.boolean(),
+});
+
+// POST /api/ai-engine/smile-design/save-simulation — Persist Watermarked Simulation Separately in ai_generated_images
+imagingAndAiRouter.post(
+  '/ai-engine/smile-design/save-simulation',
+  requirePermission('emr:write'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const ctx = req.authContext!;
+      const parsed = saveSmileSimulationSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: 'بيانات حفظ تصميم الابتسامة غير صالحة.',
+          details: parsed.error.issues,
+        });
+        return;
+      }
+
+      const data = parsed.data;
+      if (!data.consentVerified) {
+        res.status(400).json({
+          error: 'يلزم تأكيد موافقة المريض لحفظ المحاكاة التوضيحية في الملف.',
+          code: 'CONSENT_REQUIRED',
+        });
+        return;
+      }
+
+      if (!(await verifyPatientInTenant(tenantId, data.patientId))) {
+        res.status(404).json({ error: 'ملف المريض غير موجود في هذه العيادة.' });
+        return;
+      }
+
+      // Verify original source image belongs to this tenant & patient (never modified!)
+      const [sourceImg] = await db
+        .select()
+        .from(medicalImages)
+        .where(
+          and(
+            eq(medicalImages.id, data.sourceImageId),
+            eq(medicalImages.tenantId, tenantId),
+            eq(medicalImages.patientId, data.patientId),
+          ),
+        )
+        .limit(1);
+
+      if (!sourceImg) {
+        res.status(404).json({ error: 'الصورة الأصلية المحددة غير موجودة في ملف هذا المريض.' });
+        return;
+      }
+
+      if (data.aiRequestId) {
+        const [reqRow] = await db
+          .select({ id: aiRequests.id })
+          .from(aiRequests)
+          .where(and(eq(aiRequests.id, data.aiRequestId), eq(aiRequests.tenantId, tenantId)))
+          .limit(1);
+        if (!reqRow) {
+          res.status(404).json({ error: 'معرف طلب الذكاء الاصطناعي غير موجود في هذه العيادة.' });
+          return;
+        }
+      }
+
+      // Validate generated simulation image MIME/XSS safety
+      const simImgCheck = validateMedicalImageUpload({
+        fileName: `smile_simulation_${data.simulationType.toLowerCase()}.png`,
+        mimeType: data.generatedDataUrl.startsWith('data:image/jpeg') ? 'image/jpeg' : 'image/png',
+        contentDataUrl: data.generatedDataUrl,
+      });
+
+      if (!simImgCheck.valid) {
+        res.status(400).json({
+          error: simImgCheck.errorAr || 'بيانات صورة المحاكاة المولدة غير صالحة.',
+        });
+        return;
+      }
+
+      const watermark = enforceSimulationWatermark(MANDATORY_SIMULATION_WATERMARK);
+
+      const [savedSim] = await db
+        .insert(aiGeneratedImages)
+        .values({
+          tenantId,
+          aiRequestId: data.aiRequestId ?? null,
+          patientId: data.patientId,
+          sourceImageId: sourceImg.id,
+          simulationType: data.simulationType,
+          targetTeethJson: data.targetTeeth,
+          parametersJson: {
+            ...data.parametersJson,
+            sha256Checksum: simImgCheck.sha256Checksum,
+            consentVerified: true,
+          },
+          modelUsed: 'HAKEEM_SMILE_VISUAL_SIMULATOR',
+          modelVersion: '2.0.0-assistive-preview',
+          watermarkText: watermark,
+          generatedDataUrl: data.generatedDataUrl,
+          doctorNotes: data.doctorNotes ?? null,
+          approvalStatus: 'DRAFT_SIMULATION',
+        })
+        .returning();
+
+      await db.insert(aiAuditLogs).values({
+        tenantId,
+        userId: ctx.userId,
+        patientId: data.patientId,
+        aiRequestId: data.aiRequestId ?? null,
+        specialtyCode: 'DENTISTRY',
+        action: 'SMILE_SIMULATION_SAVED_TO_PATIENT_FILE',
+        modelProvider: 'VISUAL_SIMULATION',
+        modelVersion: '2.0.0-assistive-preview',
+        safetyCheckStatus: 'SEPARATE_STORAGE_AND_WATERMARK_VERIFIED',
+        metadataJson: {
+          simulationId: savedSim.id,
+          sourceImageId: sourceImg.id,
+          watermarkText: watermark,
+        },
+        ipAddress: req.ip ?? null,
+      });
+
+      await recordAuditLog({
+        tenantId,
+        userId: ctx.userId,
+        actorEmail: ctx.email,
+        action: 'AI_SMILE_SIMULATION_SAVED',
+        entityType: 'AI_GENERATED_IMAGE',
+        entityId: savedSim.id,
+        metadata: {
+          patientId: data.patientId,
+          sourceImageId: sourceImg.id,
+          simulationType: data.simulationType,
+        },
+        ipAddress: req.ip ?? null,
+      });
+
+      res.status(201).json({ simulation: savedSim });
+    } catch (error) {
+      console.error('POST /api/ai-engine/smile-design/save-simulation error:', error);
+      res.status(500).json({ error: 'تعذر حفظ تصميم الابتسامة في ملف المريض.' });
+    }
+  },
+);
+
+// GET /api/ai-engine/smile-design/simulations — List Saved Smile Design Variations (with Before & After URLs)
+imagingAndAiRouter.get(
+  '/ai-engine/smile-design/simulations',
+  requirePermission('emr:read'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const patientIdFilter = req.query['patientId']
+        ? parsePositiveInt(req.query['patientId'])
+        : null;
+
+      if (req.query['patientId'] && !patientIdFilter) {
+        res.status(400).json({ error: 'معرف المريض غير صالح.' });
+        return;
+      }
+
+      if (patientIdFilter && !(await verifyPatientInTenant(tenantId, patientIdFilter))) {
+        res.status(404).json({ error: 'ملف المريض غير موجود في هذه العيادة.' });
+        return;
+      }
+
+      const conditions = [eq(aiGeneratedImages.tenantId, tenantId)];
+      if (patientIdFilter) {
+        conditions.push(eq(aiGeneratedImages.patientId, patientIdFilter));
+      }
+
+      const rows = await db
+        .select({
+          sim: aiGeneratedImages,
+          patientName: patients.fullName,
+          patientMrn: patients.mrn,
+          sourceImageUrl: medicalImages.contentDataUrl,
+          sourceFileName: medicalImages.fileName,
+          approvedDoctorName: doctors.fullName,
+        })
+        .from(aiGeneratedImages)
+        .innerJoin(
+          patients,
+          and(eq(aiGeneratedImages.patientId, patients.id), eq(patients.tenantId, tenantId)),
+        )
+        .innerJoin(
+          medicalImages,
+          and(
+            eq(aiGeneratedImages.sourceImageId, medicalImages.id),
+            eq(medicalImages.tenantId, tenantId),
+          ),
+        )
+        .leftJoin(
+          doctors,
+          and(
+            eq(aiGeneratedImages.approvedByDoctorId, doctors.id),
+            eq(doctors.tenantId, tenantId),
+          ),
+        )
+        .where(and(...conditions))
+        .orderBy(desc(aiGeneratedImages.createdAt), desc(aiGeneratedImages.id));
+
+      const simulations = rows.map((r) => ({
+        ...r.sim,
+        patientName: r.patientName,
+        patientMrn: r.patientMrn,
+        sourceImageUrl: r.sourceImageUrl,
+        sourceFileName: r.sourceFileName,
+        approvedDoctorName: r.approvedDoctorName,
+      }));
+
+      res.json({ simulations });
+    } catch (error) {
+      console.error('GET /api/ai-engine/smile-design/simulations error:', error);
+      res.status(500).json({ error: 'تعذر تحميل سجل محاكاة تصميم الابتسامة.' });
+    }
+  },
+);
+
+// POST /api/ai-engine/smile-design/simulations/:id/approve — Doctor Approval of Smile Preview Concept
+imagingAndAiRouter.post(
+  '/ai-engine/smile-design/simulations/:id/approve',
+  requirePermission('emr:write'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const ctx = req.authContext!;
+      const simulationId = parsePositiveInt(req.params['id']);
+      if (!simulationId) {
+        res.status(400).json({ error: 'معرف المحاكاة غير صالح.' });
+        return;
+      }
+
+      const approveSchema = z.object({
+        doctorId: z.number().int().positive().nullable().optional(),
+        doctorNotes: z.string().trim().max(800).nullable().optional(),
+      });
+      const parsed = approveSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'بيانات اعتماد الطبيب غير صالحة.' });
+        return;
+      }
+
+      const [sim] = await db
+        .select()
+        .from(aiGeneratedImages)
+        .where(
+          and(eq(aiGeneratedImages.id, simulationId), eq(aiGeneratedImages.tenantId, tenantId)),
+        )
+        .limit(1);
+
+      if (!sim) {
+        res.status(404).json({ error: 'تصميم المحاكاة المحدد غير موجود في هذه العيادة.' });
+        return;
+      }
+
+      let resolvedDoctorId: number | null = null;
+      if (parsed.data.doctorId) {
+        if (!(await verifyDoctorInTenant(tenantId, parsed.data.doctorId))) {
+          res.status(404).json({ error: 'الطبيب المحدد غير موجود في هذه العيادة.' });
+          return;
+        }
+        resolvedDoctorId = parsed.data.doctorId;
+      } else {
+        const [firstDoc] = await db
+          .select({ id: doctors.id })
+          .from(doctors)
+          .where(eq(doctors.tenantId, tenantId))
+          .limit(1);
+        resolvedDoctorId = firstDoc?.id ?? null;
+      }
+
+      const [updated] = await db
+        .update(aiGeneratedImages)
+        .set({
+          approvalStatus: 'DOCTOR_APPROVED_PREVIEW',
+          approvedByDoctorId: resolvedDoctorId,
+          doctorNotes: parsed.data.doctorNotes ?? sim.doctorNotes,
+        })
+        .where(
+          and(eq(aiGeneratedImages.id, simulationId), eq(aiGeneratedImages.tenantId, tenantId)),
+        )
+        .returning();
+
+      if (resolvedDoctorId) {
+        await db.insert(doctorApprovals).values({
+          tenantId,
+          patientId: sim.patientId,
+          doctorId: resolvedDoctorId,
+          entityType: 'SMILE_SIMULATION',
+          entityId: sim.id,
+          approvalStatus: 'APPROVED',
+          clinicalAttestation:
+            parsed.data.doctorNotes ||
+            'اعتماد تصور مبدئي توضيحي (غير مضمون سريرياً) لمناقشته مع المريض.',
+        });
+      }
+
+      await db.insert(aiAuditLogs).values({
+        tenantId,
+        userId: ctx.userId,
+        patientId: sim.patientId,
+        aiRequestId: sim.aiRequestId,
+        specialtyCode: 'DENTISTRY',
+        action: 'SMILE_SIMULATION_DOCTOR_APPROVED_PREVIEW',
+        modelProvider: 'VISUAL_SIMULATION',
+        modelVersion: sim.modelVersion,
+        safetyCheckStatus: 'HUMAN_DOCTOR_PREVIEW_APPROVED',
+        metadataJson: { simulationId: sim.id, doctorId: resolvedDoctorId },
+        ipAddress: req.ip ?? null,
+      });
+
+      res.json({ simulation: updated });
+    } catch (error) {
+      console.error('POST /api/ai-engine/smile-design/simulations/:id/approve error:', error);
+      res.status(500).json({ error: 'تعذر اعتماد تصور تصميم الابتسامة.' });
+    }
+  },
+);
+
+// POST /api/ai-engine/results/:id/review — Human-in-the-Loop Physician Review of AI Result
+const reviewAiResultSchema = z.object({
+  decision: z.enum(['APPROVED', 'EDITED_AND_APPROVED', 'REJECTED']),
+  editedSummaryText: z.string().trim().max(4000).optional(),
+  reviewNotes: z.string().trim().max(1000).optional(),
+  doctorId: z.number().int().positive().nullable().optional(),
+});
+
+imagingAndAiRouter.post(
+  '/ai-engine/results/:id/review',
+  requirePermission('emr:write'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const ctx = req.authContext!;
+      const aiResultId = parsePositiveInt(req.params['id']);
+      if (!aiResultId) {
+        res.status(400).json({ error: 'معرف نتيجة الذكاء الاصطناعي غير صالح.' });
+        return;
+      }
+
+      const parsed = reviewAiResultSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'بيانات المراجعة السريرية غير صالحة.' });
+        return;
+      }
+
+      if (
+        parsed.data.doctorId &&
+        !(await verifyDoctorInTenant(tenantId, parsed.data.doctorId))
+      ) {
+        res.status(404).json({ error: 'الطبيب المحدد غير موجود في هذه العيادة.' });
+        return;
+      }
+
+      const reviewed = await reviewAiResultByPhysician({
+        tenantId,
+        ctx,
+        aiResultId,
+        decision: parsed.data.decision,
+        editedSummaryText: parsed.data.editedSummaryText,
+        reviewNotes: parsed.data.reviewNotes,
+        doctorId: parsed.data.doctorId ?? null,
+        ipAddress: req.ip ?? null,
+      });
+
+      if (!reviewed) {
+        res.status(404).json({ error: 'نتيجة الذكاء الاصطناعي غير موجودة في هذه العيادة.' });
+        return;
+      }
+
+      res.json(reviewed);
+    } catch (error) {
+      console.error('POST /api/ai-engine/results/:id/review error:', error);
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'تعذر حفظ قرار مراجعة الطبيب.',
+      });
+    }
+  },
+);

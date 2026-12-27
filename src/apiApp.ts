@@ -2,6 +2,8 @@ import express, { type Express } from 'express';
 import { authRouter } from './routes/authRoutes.ts';
 import { clinicRouter } from './routes/clinicRoutes.ts';
 import { operationsRouter } from './routes/operationsRoutes.ts';
+import { specialtyRouter } from './routes/specialtyRoutes.ts';
+import { imagingAndAiRouter } from './routes/imagingAndAiRoutes.ts';
 
 export function createApiApp(): Express {
   const app = express();
@@ -14,7 +16,7 @@ export function createApiApp(): Express {
     next();
   });
 
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '12mb' }));
 
   // Health Check Endpoint (for Cloud Run / VPS load balancers — no eager DB connection probe on boot)
   app.get('/api/health', (_req, res) => {
@@ -29,6 +31,8 @@ export function createApiApp(): Express {
   app.use('/api/auth', authRouter);
   app.use('/api', clinicRouter);
   app.use('/api', operationsRouter);
+  app.use('/api', specialtyRouter);
+  app.use('/api', imagingAndAiRouter);
 
   // API 404 fallback
   app.use('/api/*', (_req, res) => {

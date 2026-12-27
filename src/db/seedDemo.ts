@@ -37,6 +37,7 @@ import {
   vitalSigns,
 } from './schema.ts';
 import { hashPassword } from '../lib/cryptoAuth.ts';
+import { ensureMultiSpecialtyCatalogSeed } from './seedSpecialties.ts';
 
 let seedPromise: Promise<void> | null = null;
 
@@ -164,6 +165,7 @@ async function runSeed(): Promise<void> {
     .limit(1);
 
   if (existingDemo.length > 0) {
+    await ensureMultiSpecialtyCatalogSeed();
     return;
   }
 
@@ -950,4 +952,6 @@ async function runSeed(): Promise<void> {
       message: 'وصلت المريضة هدى إبراهيم النجار [DEMO] لعيادة الباطنة والغدد.',
     },
   ]);
+
+  await ensureMultiSpecialtyCatalogSeed();
 }

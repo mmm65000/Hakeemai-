@@ -15,6 +15,7 @@ import {
   CreditCard,
   FlaskConical,
   Globe,
+  Layers,
   LogOut,
   Menu,
   Moon,
@@ -34,7 +35,13 @@ import {
   setSuperAdminInspectedTenant,
   signOutAll,
 } from './lib/firebase';
-import type { AppLanguage, AuthUserSummary, PermissionCode, TenantSummary } from './types/hakeem';
+import type {
+  AppLanguage,
+  AuthUserSummary,
+  MedicalSpecialtyCode,
+  PermissionCode,
+  TenantSummary,
+} from './types/hakeem';
 import { hasPermission, ROLE_LABELS } from './utils/clinicalLogic';
 import { AuthPortal } from './components/AuthPortal';
 import { DashboardView } from './components/DashboardView';
@@ -43,11 +50,17 @@ import { AppointmentsView } from './components/AppointmentsView';
 import { DoctorsAndStaffView } from './components/DoctorsAndStaffView';
 import { PharmacyAndLabsView } from './components/PharmacyAndLabsView';
 import { FinanceAndReportsView } from './components/FinanceAndReportsView';
-import { AiAssistantView } from './components/AiAssistantView';
+import {
+  AiMedicalCenterView,
+  type AiMedicalCenterTab,
+} from './components/AiMedicalCenterView';
+import type { PrintableImageBlock } from './components/DentalSmileStudio';
 import { SuperAdminAndSettingsView } from './components/SuperAdminAndSettingsView';
+import { MultiSpecialtyWorkspaceView } from './components/MultiSpecialtyWorkspaceView';
 
 type NavSection =
   | 'dashboard'
+  | 'specialties'
   | 'patients'
   | 'appointments'
   | 'doctors'
@@ -88,8 +101,18 @@ export default function App() {
   const [inspectedTenantId, setInspectedTenantId] = useState<number | null>(null);
   const [inspectedTenantName, setInspectedTenantName] = useState<string | null>(null);
 
-  // Iframe-safe Printable Document State
-  const [printDoc, setPrintDoc] = useState<{ title: string; lines: string[] } | null>(null);
+  // Iframe-safe Printable Document State (supports clinical Before & After images)
+  const [printDoc, setPrintDoc] = useState<{
+    title: string;
+    lines: string[];
+    images?: PrintableImageBlock[];
+  } | null>(null);
+
+  // Deep-link target when launching AI Medical Center from a Specialty Workspace
+  const [aiLaunchConfig, setAiLaunchConfig] = useState<{
+    tab: AiMedicalCenterTab;
+    specialtyCode?: MedicalSpecialtyCode;
+  } | null>(null);
 
   // Sync HTML dir/lang and Dark Mode class
   useEffect(() => {
@@ -112,8 +135,12 @@ export default function App() {
     }, 4500);
   };
 
-  const handleRequestPrint = (title: string, lines: string[]) => {
-    setPrintDoc({ title, lines });
+  const handleRequestPrint = (
+    title: string,
+    lines: string[],
+    images?: PrintableImageBlock[],
+  ) => {
+    setPrintDoc({ title, lines, images });
   };
 
   // Initial Auth Check + ?autostart=1 support
@@ -220,6 +247,13 @@ export default function App() {
         visible: hasTenantScope && can('dashboard:read'),
       },
       {
+        id: 'specialties',
+        label: isAr ? 'التخصصات الطبية (12)' : 'Medical Specialties',
+        icon: Layers,
+        visible:
+          hasTenantScope && (can('dashboard:read') || can('emr:read') || can('settings:read')),
+      },
+      {
         id: 'patients',
         label: isAr ? 'المرضى والسجل الطبي' : 'Patients & EMR',
         icon: Users,
@@ -263,9 +297,9 @@ export default function App() {
       },
       {
         id: 'ai',
-        label: isAr ? 'مساعد حكيم الذكي' : 'Hakeem AI',
+        label: isAr ? 'مركز الذكاء الطبي AI' : 'AI Medical Center',
         icon: Bot,
-        visible: hasTenantScope && can('ai:use'),
+        visible: hasTenantScope && (can('ai:use') || can('emr:read') || can('settings:read')),
       },
       {
         id: 'settings',
@@ -700,6 +734,22 @@ export default function App() {
               />
             )}
 
+            {activeSection === 'specialties' && hasTenantScope && (
+              <MultiSpecialtyWorkspaceView
+                currency={currency}
+                language={language}
+                canReadEmr={can('emr:read')}
+                canWriteEmr={can('emr:write')}
+                canWriteSettings={can('settings:write')}
+                onOpenAiCenter={(tab, specialtyCode) => {
+                  setAiLaunchConfig({ tab, specialtyCode });
+                  setActiveSection('ai');
+                }}
+                onRequestPrint={handleRequestPrint}
+                onNotify={showToast}
+              />
+            )}
+
             {activeSection === 'patients' && hasTenantScope && (
               <PatientsView
                 currency={currency}
@@ -748,9 +798,14 @@ export default function App() {
             )}
 
             {activeSection === 'ai' && hasTenantScope && (
-              <AiAssistantView
+              <AiMedicalCenterView
                 canReadEmr={can('emr:read')}
+                canWriteEmr={can('emr:write')}
+                canUseAi={can('ai:use')}
+                initialTab={aiLaunchConfig?.tab}
+                initialSpecialtyCode={aiLaunchConfig?.specialtyCode}
                 language={language}
+                onRequestPrint={handleRequestPrint}
                 onNotify={showToast}
               />
             )}
@@ -801,6 +856,10 @@ export default function App() {
                     ? isAr
                       ? 'الرئيسية'
                       : 'Home'
+                    : item.id === 'specialties'
+                    ? isAr
+                      ? 'التخصصات'
+                      : 'Specialties'
                     : item.id === 'patients'
                     ? isAr
                       ? 'المرضى'
@@ -886,12 +945,35 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 text-sm text-slate-800 dark:text-slate-200 max-h-96 overflow-y-auto">
+              <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3 text-sm text-slate-800 dark:text-slate-200 max-h-[65vh] overflow-y-auto">
                 {tenant?.prescriptionHeader && (
                   <div className="text-xs text-slate-500 pb-2 border-b border-slate-200 dark:border-slate-800">
                     {tenant.prescriptionHeader}
                   </div>
                 )}
+
+                {printDoc.images && printDoc.images.length > 0 && (
+                  <div
+                    className={`grid gap-3 pb-3 border-b border-slate-200 dark:border-slate-800 ${
+                      printDoc.images.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                    }`}
+                  >
+                    {printDoc.images.map((img, i) => (
+                      <div key={i} className="space-y-1">
+                        <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          {img.caption}
+                        </div>
+                        <img
+                          src={img.url}
+                          alt={img.caption}
+                          referrerPolicy="no-referrer"
+                          className="w-full max-h-56 object-contain rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-950"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {printDoc.lines.map((line, idx) => (
                   <div key={idx} className="py-0.5 font-mono text-xs sm:text-sm">
                     {line}
@@ -931,6 +1013,23 @@ export default function App() {
               {tenant?.prescriptionHeader && <p className="text-xs mt-1">{tenant.prescriptionHeader}</p>}
               <h2 className="text-lg font-semibold mt-3">{printDoc.title}</h2>
             </div>
+
+            {printDoc.images && printDoc.images.length > 0 && (
+              <div className="grid grid-cols-2 gap-4 mb-6">
+                {printDoc.images.map((img, i) => (
+                  <div key={i} className="space-y-1">
+                    <div className="text-xs font-bold">{img.caption}</div>
+                    <img
+                      src={img.url}
+                      alt={img.caption}
+                      referrerPolicy="no-referrer"
+                      className="w-full max-h-64 object-contain border border-slate-300 rounded"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="space-y-2 text-sm">
               {printDoc.lines.map((line, idx) => (
                 <div key={idx}>{line}</div>

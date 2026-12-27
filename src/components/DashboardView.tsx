@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   CalendarCheck2,
   CreditCard,
+  Layers,
   RefreshCw,
   Stethoscope,
   TrendingUp,
@@ -92,7 +93,7 @@ export function DashboardView({ currency, onNavigate }: DashboardViewProps) {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={loadDashboard}
@@ -100,6 +101,14 @@ export function DashboardView({ currency, onNavigate }: DashboardViewProps) {
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>تحديث المؤشرات</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('specialties')}
+            className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-[#4DB7BD] bg-[#4DB7BD]/10 text-[#173D5A] dark:text-[#4DB7BD] hover:bg-[#4DB7BD]/20 inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>التخصصات الطبية (12)</span>
           </button>
           <button
             type="button"

@@ -99,3 +99,77 @@ export interface DashboardMetrics {
     doctorPerformance: Array<{ doctor: string; completed: number; revenue: number }>;
   };
 }
+
+export type MedicalSpecialtyCode =
+  | 'DENTISTRY'
+  | 'INTERNAL_MEDICINE'
+  | 'DERMATOLOGY'
+  | 'CARDIOLOGY'
+  | 'OPHTHALMOLOGY'
+  | 'ORTHOPEDICS'
+  | 'PEDIATRICS'
+  | 'OBGYN'
+  | 'RADIOLOGY'
+  | 'ENT'
+  | 'PHYSIOTHERAPY'
+  | 'COSMETIC_MEDICINE';
+
+export type SpecialtyFieldType =
+  | 'text'
+  | 'textarea'
+  | 'number'
+  | 'select'
+  | 'boolean'
+  | 'tooth_selector'
+  | 'pain_scale';
+
+export interface SpecialtyFormFieldSchema {
+  key: string;
+  labelAr: string;
+  labelEn: string;
+  type: SpecialtyFieldType;
+  unit?: string;
+  required?: boolean;
+  min?: number;
+  max?: number;
+  step?: number;
+  placeholderAr?: string;
+  placeholderEn?: string;
+  options?: Array<{ value: string; labelAr: string; labelEn: string }>;
+}
+
+export interface SpecialtyCatalogItem {
+  id: number;
+  code: MedicalSpecialtyCode;
+  nameAr: string;
+  nameEn: string;
+  category: string;
+  iconKey: string;
+  descriptionAr: string;
+  descriptionEn: string;
+  defaultDurationMin: number;
+  defaultFee: string;
+  supportsImaging: boolean;
+  supportsVisualSimulation: boolean;
+  formSchema: SpecialtyFormFieldSchema[];
+  aiCapabilities: string[];
+  sortOrder: number;
+  clinicActivation: {
+    isEnabled: boolean;
+    defaultConsultationFee: string;
+    defaultDurationMin: number;
+    legacySpecialtyId: number | null;
+  };
+  modules: Array<{
+    id: number;
+    code: string;
+    nameAr: string;
+    nameEn: string;
+    moduleType: string;
+    phaseNumber: number;
+    requiresValidatedModel: boolean;
+    clinicalReadinessStatus: string;
+    isActive: boolean;
+  }>;
+}
+

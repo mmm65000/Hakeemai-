@@ -918,3 +918,529 @@ export const attachments = pgTable(
   },
   (t) => [index('idx_attachments_patient').on(t.tenantId, t.patientId)],
 );
+
+// ============================================================================
+// HAKEEM AI 2.0 — MULTI-SPECIALTY, MEDICAL IMAGING & AI GOVERNANCE SCHEMA
+// (Additive expansion: 19 tables preserving all 39 existing tables & data)
+// ============================================================================
+
+// 39 (40). Medical Specialties Platform Catalog (12 Standardized Medical Specialties + Modular Extensibility)
+export const medicalSpecialties = pgTable(
+  'medical_specialties',
+  {
+    id: serial('id').primaryKey(),
+    code: text('code').notNull().unique(), // DENTISTRY, INTERNAL_MEDICINE, DERMATOLOGY, CARDIOLOGY, OPHTHALMOLOGY, ORTHOPEDICS, PEDIATRICS, OBGYN, RADIOLOGY, ENT, PHYSIOTHERAPY, COSMETIC_MEDICINE
+    nameAr: text('name_ar').notNull(),
+    nameEn: text('name_en').notNull(),
+    category: text('category').notNull().default('CLINICAL'),
+    iconKey: text('icon_key').notNull().default('Stethoscope'),
+    descriptionAr: text('description_ar').notNull(),
+    descriptionEn: text('description_en').notNull(),
+    defaultDurationMin: integer('default_duration_min').notNull().default(25),
+    defaultFee: numeric('default_fee', { precision: 10, scale: 2 }).notNull().default('500'),
+    supportsImaging: boolean('supports_imaging').notNull().default(true),
+    supportsVisualSimulation: boolean('supports_visual_simulation').notNull().default(false),
+    formSchemaJson: jsonb('form_schema_json').$type<Record<string, unknown>[]>().notNull().default([]),
+    aiCapabilitiesJson: jsonb('ai_capabilities_json').$type<string[]>().notNull().default([]),
+    sortOrder: integer('sort_order').notNull().default(1),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  },
+  (t) => [index('idx_med_specialties_sort').on(t.sortOrder)],
+);
+
+// 41. Clinic Specialties (Multi-Tenant Specialty Activation & Configuration)
+export const clinicSpecialties = pgTable(
+  'clinic_specialties',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    medicalSpecialtyId: integer('medical_specialty_id')
+      .notNull()
+      .references(() => medicalSpecialties.id, { onDelete: 'cascade' }),
+    legacySpecialtyId: integer('legacy_specialty_id').references(() => specialties.id, { onDelete: 'set null' }),
+    isEnabled: boolean('is_enabled').notNull().default(true),
+    defaultConsultationFee: numeric('default_consultation_fee', { precision: 10, scale: 2 })
+      .notNull()
+      .default('500'),
+    defaultDurationMin: integer('default_duration_min').notNull().default(25),
+    customConfigJson: jsonb('custom_config_json').$type<Record<string, unknown>>().notNull().default({}),
+    activatedByUserId: integer('activated_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('uniq_clinic_med_specialty').on(t.tenantId, t.medicalSpecialtyId),
+    index('idx_clinic_specialties_tenant').on(t.tenantId, t.isEnabled),
+  ],
+);
+
+// 42. Specialty Modules (Modular Feature Units per Medical Specialty across Phases 1–7)
+export const specialtyModules = pgTable(
+  'specialty_modules',
+  {
+    id: serial('id').primaryKey(),
+    medicalSpecialtyId: integer('medical_specialty_id')
+      .notNull()
+      .references(() => medicalSpecialties.id, { onDelete: 'cascade' }),
+    code: text('code').notNull().unique(),
+    nameAr: text('name_ar').notNull(),
+    nameEn: text('name_en').notNull(),
+    moduleType: text('module_type').notNull(), // DASHBOARD, CLINICAL_FORM, EXAMINATION_TEMPLATES, IMAGING, AI_COPILOT, VISUAL_SIMULATION, REPORT
+    phaseNumber: integer('phase_number').notNull().default(1),
+    requiresValidatedModel: boolean('requires_validated_model').notNull().default(false),
+    clinicalReadinessStatus: text('clinical_readiness_status').notNull().default('ACTIVE_PHASE_1'), // ACTIVE_PHASE_1, ASSISTIVE_COPILOT_READY, PENDING_SPECIALIST_MODEL_VALIDATION
+    isActive: boolean('is_active').notNull().default(true),
+    configJson: jsonb('config_json').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('idx_specialty_modules_spec').on(t.medicalSpecialtyId)],
+);
+
+// 43. Specialty Examination Templates (System Defaults + Tenant Custom Templates)
+export const specialtyTemplates = pgTable(
+  'specialty_templates',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }), // null = platform-wide default template
+    medicalSpecialtyId: integer('medical_specialty_id')
+      .notNull()
+      .references(() => medicalSpecialties.id, { onDelete: 'cascade' }),
+    code: text('code').notNull(),
+    titleAr: text('title_ar').notNull(),
+    titleEn: text('title_en').notNull(),
+    category: text('category').notNull().default('STANDARD_EXAM'),
+    chiefComplaintTemplate: text('chief_complaint_template').notNull(),
+    examinationTemplate: text('examination_template').notNull(),
+    assessmentTemplate: text('assessment_template').notNull(),
+    planTemplate: text('plan_template').notNull(),
+    structuredDefaultsJson: jsonb('structured_defaults_json')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    isSystemDefault: boolean('is_system_default').notNull().default(false),
+    isActive: boolean('is_active').notNull().default(true),
+    createdByUserId: integer('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_specialty_templates_spec').on(t.medicalSpecialtyId, t.isActive),
+    index('idx_specialty_templates_tenant').on(t.tenantId, t.medicalSpecialtyId),
+  ],
+);
+
+// 44. Specialty Examinations (Structured Specialty-Specific Patient Clinical Records)
+export const specialtyExaminations = pgTable(
+  'specialty_examinations',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    medicalSpecialtyId: integer('medical_specialty_id')
+      .notNull()
+      .references(() => medicalSpecialties.id, { onDelete: 'restrict' }),
+    patientId: integer('patient_id')
+      .notNull()
+      .references(() => patients.id, { onDelete: 'cascade' }),
+    doctorId: integer('doctor_id')
+      .notNull()
+      .references(() => doctors.id, { onDelete: 'cascade' }),
+    visitId: integer('visit_id').references(() => medicalVisits.id, { onDelete: 'set null' }),
+    templateId: integer('template_id').references(() => specialtyTemplates.id, { onDelete: 'set null' }),
+    encounterStatus: text('encounter_status').notNull().default('DRAFT'), // DRAFT, DOCTOR_APPROVED, AMENDED
+    chiefComplaint: text('chief_complaint').notNull(),
+    clinicalExamination: text('clinical_examination').notNull(),
+    clinicalAssessment: text('clinical_assessment'),
+    diagnosisCode: text('diagnosis_code'),
+    diagnosisText: text('diagnosis_text').notNull(),
+    treatmentPlan: text('treatment_plan').notNull(),
+    clinicalNotes: text('clinical_notes'),
+    structuredDataJson: jsonb('structured_data_json')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    measurementsJson: jsonb('measurements_json')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    reportSummaryAr: text('report_summary_ar'),
+    reportSummaryEn: text('report_summary_en'),
+    createdByUserId: integer('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    approvedByDoctorId: integer('approved_by_doctor_id').references(() => doctors.id, { onDelete: 'set null' }),
+    approvedAt: timestamp('approved_at'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_spec_exams_tenant_spec').on(t.tenantId, t.medicalSpecialtyId, t.createdAt),
+    index('idx_spec_exams_tenant_patient').on(t.tenantId, t.patientId),
+    index('idx_spec_exams_tenant_doctor').on(t.tenantId, t.doctorId),
+  ],
+);
+
+// 45. Imaging Studies (Medical Imaging Center Foundation)
+export const imagingStudies = pgTable(
+  'imaging_studies',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    patientId: integer('patient_id')
+      .notNull()
+      .references(() => patients.id, { onDelete: 'cascade' }),
+    doctorId: integer('doctor_id').references(() => doctors.id, { onDelete: 'set null' }),
+    medicalSpecialtyId: integer('medical_specialty_id').references(() => medicalSpecialties.id, {
+      onDelete: 'set null',
+    }),
+    examinationId: integer('examination_id').references(() => specialtyExaminations.id, { onDelete: 'set null' }),
+    studyUid: text('study_uid').notNull(),
+    modality: text('modality').notNull(), // PANORAMIC_XRAY, PERIAPICAL_XRAY, BITEWING_XRAY, CBCT, DICOM, DENTAL_PHOTO, DERMOSCOPY, ECG, FUNDUS, XRAY, CT, MRI, ULTRASOUND
+    bodyRegion: text('body_region').notNull(),
+    studyTitle: text('study_title').notNull(),
+    clinicalIndication: text('clinical_indication'),
+    status: text('status').notNull().default('UPLOADED'), // UPLOADED, UNDER_REVIEW, REVIEWED
+    qualityStatus: text('quality_status').notNull().default('UNCHECKED'), // PASSED, LOW_QUALITY_WARNING, REJECTED, UNCHECKED
+    studyDate: timestamp('study_date').notNull().defaultNow(),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_imaging_studies_tenant_patient').on(t.tenantId, t.patientId),
+    index('idx_imaging_studies_tenant_spec').on(t.tenantId, t.medicalSpecialtyId),
+  ],
+);
+
+// 46. Medical Images (Original Protected Clinical Images — Never Overwritten)
+export const medicalImages = pgTable(
+  'medical_images',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    studyId: integer('imaging_study_id')
+      .notNull()
+      .references(() => imagingStudies.id, { onDelete: 'cascade' }),
+    patientId: integer('patient_id')
+      .notNull()
+      .references(() => patients.id, { onDelete: 'cascade' }),
+    medicalSpecialtyId: integer('medical_specialty_id').references(() => medicalSpecialties.id, {
+      onDelete: 'set null',
+    }),
+    imageCategory: text('image_category').notNull().default('ORIGINAL_CLINICAL'), // ORIGINAL_CLINICAL, SMILE_PHOTO, INTRAORAL_PHOTO, RADIOGRAPH, DICOM_FRAME
+    fileName: text('file_name').notNull(),
+    mimeType: text('mime_type').notNull(),
+    fileSizeBytes: integer('file_size_bytes').notNull().default(0),
+    widthPx: integer('width_px'),
+    heightPx: integer('height_px'),
+    storageKey: text('storage_key'),
+    contentDataUrl: text('content_data_url'),
+    sha256Checksum: text('sha256_checksum'),
+    metadataJson: jsonb('metadata_json').$type<Record<string, unknown>>().notNull().default({}),
+    qualityScore: numeric('quality_score', { precision: 5, scale: 2 }),
+    qualityPassed: boolean('quality_passed').notNull().default(true),
+    isOriginal: boolean('is_original').notNull().default(true),
+    uploadedByUserId: integer('uploaded_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_medical_images_study').on(t.tenantId, t.studyId),
+    index('idx_medical_images_patient').on(t.tenantId, t.patientId),
+  ],
+);
+
+// 47. Imaging Annotations (Doctor & Preliminary AI Regions of Interest & Measurements)
+export const imagingAnnotations = pgTable(
+  'imaging_annotations',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    imageId: integer('medical_image_id')
+      .notNull()
+      .references(() => medicalImages.id, { onDelete: 'cascade' }),
+    authorType: text('author_type').notNull().default('DOCTOR'), // DOCTOR, AI_PRELIMINARY
+    label: text('label').notNull(),
+    annotationType: text('annotation_type').notNull().default('ROI_BOX'), // ROI_BOX, POLYGON, MEASUREMENT, TOOTH_MARKER, POINT
+    coordinatesJson: jsonb('coordinates_json').$type<Record<string, unknown>>().notNull().default({}),
+    measurementValue: numeric('measurement_value', { precision: 10, scale: 2 }),
+    measurementUnit: text('measurement_unit'),
+    notes: text('notes'),
+    createdByUserId: integer('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('idx_imaging_annotations_img').on(t.tenantId, t.imageId)],
+);
+
+// 48. AI Models Registry (Provider Abstraction & Clinical Governance Catalog)
+export const aiModels = pgTable('ai_models', {
+  id: serial('id').primaryKey(),
+  code: text('code').notNull().unique(),
+  name: text('name').notNull(),
+  provider: text('provider').notNull(), // GOOGLE_GEMINI, MEDICAL_SPECIALIST, IMAGING_ANALYZER, VISUAL_SIMULATION
+  specialtyCode: text('specialty_code'), // null = multi-specialty general clinical copilot
+  capabilityType: text('capability_type').notNull(), // CLINICAL_COPILOT, IMAGE_ANALYSIS, VISUAL_SIMULATION, REPORT_DRAFTING
+  intendedUseAr: text('intended_use_ar').notNull(),
+  intendedUseEn: text('intended_use_en').notNull(),
+  supportedImageTypesJson: jsonb('supported_image_types_json').$type<string[]>().notNull().default([]),
+  knownLimitationsAr: text('known_limitations_ar').notNull(),
+  knownLimitationsEn: text('known_limitations_en').notNull(),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+});
+
+// 49. AI Model Versions
+export const aiModelVersions = pgTable(
+  'ai_model_versions',
+  {
+    id: serial('id').primaryKey(),
+    modelId: integer('model_id')
+      .notNull()
+      .references(() => aiModels.id, { onDelete: 'cascade' }),
+    versionTag: text('version_tag').notNull(),
+    providerModelId: text('provider_model_id').notNull(),
+    validationStatus: text('validation_status').notNull().default('ASSISTIVE_ONLY'), // VALIDATED, ASSISTIVE_ONLY, UNVALIDATED_BLOCKED
+    confidenceThreshold: numeric('confidence_threshold', { precision: 4, scale: 2 }).notNull().default('0.75'),
+    isProductionEnabled: boolean('is_production_enabled').notNull().default(false),
+    releaseNotes: text('release_notes'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('idx_ai_model_versions_model').on(t.modelId)],
+);
+
+// 50. AI Model Validations (Clinical Safety & Calibration Records)
+export const aiModelValidations = pgTable(
+  'ai_model_validations',
+  {
+    id: serial('id').primaryKey(),
+    modelVersionId: integer('model_version_id')
+      .notNull()
+      .references(() => aiModelVersions.id, { onDelete: 'cascade' }),
+    validationScope: text('validation_scope').notNull(),
+    clinicalStatus: text('clinical_status').notNull(), // APPROVED_ASSISTIVE, PENDING_CLINICAL_TRIAL, BLOCKED_FOR_DIAGNOSIS
+    datasetReference: text('dataset_reference'),
+    calibrationMetricsJson: jsonb('calibration_metrics_json')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    validatedBy: text('validated_by'),
+    validatedAt: timestamp('validated_at').notNull().defaultNow(),
+    expiresAt: timestamp('expires_at'),
+    notes: text('notes'),
+  },
+  (t) => [index('idx_ai_model_validations_ver').on(t.modelVersionId)],
+);
+
+// 51. AI Requests (HAKEEM AI Engine Gateway Request Ledger)
+export const aiRequests = pgTable(
+  'ai_requests',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    patientId: integer('patient_id').references(() => patients.id, { onDelete: 'set null' }),
+    medicalSpecialtyId: integer('medical_specialty_id').references(() => medicalSpecialties.id, {
+      onDelete: 'set null',
+    }),
+    examinationId: integer('examination_id').references(() => specialtyExaminations.id, { onDelete: 'set null' }),
+    studyId: integer('imaging_study_id').references(() => imagingStudies.id, { onDelete: 'set null' }),
+    modelVersionId: integer('model_version_id').references(() => aiModelVersions.id, { onDelete: 'set null' }),
+    workflowType: text('workflow_type').notNull(), // CLINICAL_COPILOT, SMILE_SIMULATION, IMAGING_PRELIMINARY, REPORT_SUMMARY
+    inputSummaryJson: jsonb('input_summary_json').$type<Record<string, unknown>>().notNull().default({}),
+    inputQualityPassed: boolean('input_quality_passed').notNull().default(true),
+    consentVerified: boolean('consent_verified').notNull().default(false),
+    status: text('status').notNull().default('COMPLETED'), // PENDING, COMPLETED, BLOCKED_UNVALIDATED, FAILED
+    latencyMs: integer('latency_ms'),
+    errorMessage: text('error_message'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_ai_requests_tenant').on(t.tenantId, t.createdAt),
+    index('idx_ai_requests_patient').on(t.tenantId, t.patientId),
+  ],
+);
+
+// 52. AI Results (Structured AI Suggestions — Strictly Separate from Doctor-Approved Final Reports)
+export const aiResults = pgTable(
+  'ai_results',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    aiRequestId: integer('ai_request_id')
+      .notNull()
+      .references(() => aiRequests.id, { onDelete: 'cascade' }),
+    resultType: text('result_type').notNull(),
+    structuredOutputJson: jsonb('structured_output_json').$type<Record<string, unknown>>().notNull().default({}),
+    summaryText: text('summary_text').notNull(),
+    basisOfRecommendation: text('basis_of_recommendation'),
+    missingInformationJson: jsonb('missing_information_json').$type<string[]>().notNull().default([]),
+    uncertaintyNotes: text('uncertainty_notes'),
+    confidenceScore: numeric('confidence_score', { precision: 4, scale: 2 }),
+    reviewStatus: text('review_status').notNull().default('AI_SUGGESTION_PENDING'), // AI_SUGGESTION_PENDING, DOCTOR_EDITED, DOCTOR_APPROVED, DOCTOR_REJECTED
+    isPreliminary: boolean('is_preliminary').notNull().default(true),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('idx_ai_results_req').on(t.tenantId, t.aiRequestId)],
+);
+
+// 53. AI Generated Images (AI Smile Design & Visual Simulations — Stored Separately with Mandatory Watermark)
+export const aiGeneratedImages = pgTable(
+  'ai_generated_images',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    aiRequestId: integer('ai_request_id').references(() => aiRequests.id, { onDelete: 'set null' }),
+    patientId: integer('patient_id')
+      .notNull()
+      .references(() => patients.id, { onDelete: 'cascade' }),
+    sourceImageId: integer('source_image_id')
+      .notNull()
+      .references(() => medicalImages.id, { onDelete: 'cascade' }),
+    simulationType: text('simulation_type').notNull(), // TEETH_WHITENING, VENEERS, SMILE_MAKEOVER, TOOTH_SHAPE, GUM_AESTHETIC, ORTHODONTIC_SIMULATION
+    targetTeethJson: jsonb('target_teeth_json').$type<string[]>().notNull().default([]),
+    parametersJson: jsonb('parameters_json').$type<Record<string, unknown>>().notNull().default({}),
+    modelUsed: text('model_used').notNull(),
+    modelVersion: text('model_version').notNull(),
+    watermarkText: text('watermark_text')
+      .notNull()
+      .default('AI GENERATED SIMULATION — NOT A CLINICAL RESULT'),
+    generatedDataUrl: text('generated_data_url'),
+    doctorNotes: text('doctor_notes'),
+    approvalStatus: text('approval_status').notNull().default('DRAFT_SIMULATION'), // DRAFT_SIMULATION, DOCTOR_APPROVED_PREVIEW, ARCHIVED
+    approvedByDoctorId: integer('approved_by_doctor_id').references(() => doctors.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('idx_ai_gen_images_patient').on(t.tenantId, t.patientId)],
+);
+
+// 54. AI Reviews (Human-in-the-Loop Physician Review Ledger)
+export const aiReviews = pgTable(
+  'ai_reviews',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    aiResultId: integer('ai_result_id')
+      .notNull()
+      .references(() => aiResults.id, { onDelete: 'cascade' }),
+    reviewerUserId: integer('reviewer_user_id').references(() => users.id, { onDelete: 'set null' }),
+    reviewerDoctorId: integer('reviewer_doctor_id').references(() => doctors.id, { onDelete: 'set null' }),
+    decision: text('decision').notNull(), // APPROVED, EDITED_AND_APPROVED, REJECTED
+    originalSnapshotJson: jsonb('original_snapshot_json').$type<Record<string, unknown>>().notNull().default({}),
+    editedOutputJson: jsonb('edited_output_json').$type<Record<string, unknown>>(),
+    reviewNotes: text('review_notes'),
+    reviewedAt: timestamp('reviewed_at').notNull().defaultNow(),
+  },
+  (t) => [index('idx_ai_reviews_result').on(t.tenantId, t.aiResultId)],
+);
+
+// 55. Clinical Recommendations (Explainable AI & Clinical Copilot Suggestions)
+export const clinicalRecommendations = pgTable(
+  'clinical_recommendations',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    patientId: integer('patient_id')
+      .notNull()
+      .references(() => patients.id, { onDelete: 'cascade' }),
+    medicalSpecialtyId: integer('medical_specialty_id').references(() => medicalSpecialties.id, {
+      onDelete: 'set null',
+    }),
+    examinationId: integer('examination_id').references(() => specialtyExaminations.id, { onDelete: 'set null' }),
+    aiResultId: integer('ai_result_id').references(() => aiResults.id, { onDelete: 'set null' }),
+    title: text('title').notNull(),
+    recommendationText: text('recommendation_text').notNull(),
+    basisOfRecommendation: text('basis_of_recommendation').notNull(),
+    uncertaintyLevel: text('uncertainty_level').notNull().default('MODERATE'),
+    missingInfoText: text('missing_info_text'),
+    reviewStatus: text('review_status').notNull().default('AI_SUGGESTION'), // AI_SUGGESTION, DOCTOR_APPROVED, DOCTOR_REJECTED
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('idx_clinical_recs_patient').on(t.tenantId, t.patientId)],
+);
+
+// 56. Clinical Evidence (Supporting Data Sources Linked to Recommendations)
+export const clinicalEvidence = pgTable(
+  'clinical_evidence',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    recommendationId: integer('recommendation_id')
+      .notNull()
+      .references(() => clinicalRecommendations.id, { onDelete: 'cascade' }),
+    sourceType: text('source_type').notNull(), // PATIENT_HISTORY, VITAL_SIGNS, LAB_RESULT, IMAGING_FINDING, CLINICAL_GUIDELINE
+    sourceReference: text('source_reference').notNull(),
+    evidenceExcerpt: text('evidence_excerpt').notNull(),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('idx_clinical_evidence_rec').on(t.tenantId, t.recommendationId)],
+);
+
+// 57. Doctor Approvals (Mandatory Physician Sign-Off Before Finalizing Reports in EMR)
+export const doctorApprovals = pgTable(
+  'doctor_approvals',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    patientId: integer('patient_id')
+      .notNull()
+      .references(() => patients.id, { onDelete: 'cascade' }),
+    doctorId: integer('doctor_id')
+      .notNull()
+      .references(() => doctors.id, { onDelete: 'restrict' }),
+    entityType: text('entity_type').notNull(), // SPECIALTY_EXAMINATION, AI_RESULT, SMILE_SIMULATION, IMAGING_REPORT
+    entityId: integer('entity_id').notNull(),
+    approvalStatus: text('approval_status').notNull().default('APPROVED'), // APPROVED, REJECTED, AMENDED
+    clinicalAttestation: text('clinical_attestation').notNull(),
+    finalEmrRecordId: integer('final_emr_record_id').references(() => medicalRecords.id, { onDelete: 'set null' }),
+    approvedAt: timestamp('approved_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_doctor_approvals_entity').on(t.tenantId, t.entityType, t.entityId),
+    index('idx_doctor_approvals_patient').on(t.tenantId, t.patientId),
+  ],
+);
+
+// 58. AI Audit Logs (Dedicated Immutable Medical AI Compliance Audit Trail)
+export const aiAuditLogs = pgTable(
+  'ai_audit_logs',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    patientId: integer('patient_id').references(() => patients.id, { onDelete: 'set null' }),
+    aiRequestId: integer('ai_request_id').references(() => aiRequests.id, { onDelete: 'set null' }),
+    specialtyCode: text('specialty_code'),
+    action: text('action').notNull(),
+    modelProvider: text('model_provider'),
+    modelVersion: text('model_version'),
+    safetyCheckStatus: text('safety_check_status').notNull().default('PASSED'),
+    metadataJson: jsonb('metadata_json').$type<Record<string, unknown>>().notNull().default({}),
+    ipAddress: text('ip_address'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('idx_ai_audit_logs_tenant').on(t.tenantId, t.createdAt)],
+);
+
