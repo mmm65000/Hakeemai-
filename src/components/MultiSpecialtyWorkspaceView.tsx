@@ -1,17 +1,31 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
+  Baby,
+  BarChart3,
+  Bone,
+  Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
+  Ear,
+  Eye,
   FilePlus2,
   FileText,
   FlaskConical,
+  HeartPulse,
   Layers,
   Mic,
+  Microscope,
   Printer,
   RefreshCw,
+  ScanLine,
   Search,
   Settings2,
   ShieldAlert,
+  Smile,
+  Sparkles,
   Stethoscope,
   Trash2,
   Users,
@@ -31,6 +45,7 @@ import {
 import { formatMoney } from '../utils/exportHelpers';
 
 import type { AiMedicalCenterTab } from './AiMedicalCenterView';
+import type { DentalSubMode } from './DentalSmileStudio';
 
 interface MultiSpecialtyWorkspaceViewProps {
   currency: string;
@@ -38,10 +53,98 @@ interface MultiSpecialtyWorkspaceViewProps {
   canReadEmr: boolean;
   canWriteEmr: boolean;
   canWriteSettings: boolean;
-  onOpenAiCenter?: (tab: AiMedicalCenterTab, specialtyCode: MedicalSpecialtyCode) => void;
+  onOpenAiCenter?: (
+    tab: AiMedicalCenterTab,
+    specialtyCode: MedicalSpecialtyCode,
+    dentalSubMode?: DentalSubMode,
+  ) => void;
+  onNavigateSection?: (section: 'patients' | 'reports' | 'ai' | 'appointments' | 'finance') => void;
   onRequestPrint: (title: string, lines: string[]) => void;
   onNotify: (msg: string, type?: 'success' | 'error') => void;
 }
+
+const SPECIALTY_AI_PRESENTATION: Record<
+  MedicalSpecialtyCode,
+  {
+    shortAr: string;
+    aiLabelEn: string;
+    icon: React.ComponentType<{ className?: string }>;
+    defaultAiTab: AiMedicalCenterTab;
+  }
+> = {
+  DENTISTRY: {
+    shortAr: 'طب الأسنان',
+    aiLabelEn: 'Dental AI',
+    icon: Smile,
+    defaultAiTab: 'dental_smile',
+  },
+  INTERNAL_MEDICINE: {
+    shortAr: 'الباطنة',
+    aiLabelEn: 'Internal Medicine AI',
+    icon: Stethoscope,
+    defaultAiTab: 'specialty_workbench',
+  },
+  DERMATOLOGY: {
+    shortAr: 'الجلدية',
+    aiLabelEn: 'Dermatology AI',
+    icon: Microscope,
+    defaultAiTab: 'specialty_workbench',
+  },
+  OPHTHALMOLOGY: {
+    shortAr: 'العيون',
+    aiLabelEn: 'Ophthalmology AI',
+    icon: Eye,
+    defaultAiTab: 'specialty_workbench',
+  },
+  CARDIOLOGY: {
+    shortAr: 'القلب',
+    aiLabelEn: 'Cardiology AI',
+    icon: HeartPulse,
+    defaultAiTab: 'specialty_workbench',
+  },
+  PEDIATRICS: {
+    shortAr: 'الأطفال',
+    aiLabelEn: 'Pediatrics AI',
+    icon: Baby,
+    defaultAiTab: 'specialty_workbench',
+  },
+  ORTHOPEDICS: {
+    shortAr: 'العظام',
+    aiLabelEn: 'Orthopedics AI',
+    icon: Bone,
+    defaultAiTab: 'imaging_center',
+  },
+  OBGYN: {
+    shortAr: 'النساء والتوليد',
+    aiLabelEn: 'OB/GYN AI',
+    icon: HeartPulse,
+    defaultAiTab: 'specialty_workbench',
+  },
+  RADIOLOGY: {
+    shortAr: 'الأشعة',
+    aiLabelEn: 'Radiology AI',
+    icon: ScanLine,
+    defaultAiTab: 'imaging_center',
+  },
+  ENT: {
+    shortAr: 'الأنف والأذن',
+    aiLabelEn: 'ENT AI',
+    icon: Ear,
+    defaultAiTab: 'specialty_copilot',
+  },
+  PHYSIOTHERAPY: {
+    shortAr: 'العلاج الطبيعي',
+    aiLabelEn: 'Physiotherapy AI',
+    icon: Activity,
+    defaultAiTab: 'specialty_copilot',
+  },
+  COSMETIC_MEDICINE: {
+    shortAr: 'التجميل والليزر',
+    aiLabelEn: 'Aesthetic Medicine AI',
+    icon: Sparkles,
+    defaultAiTab: 'imaging_center',
+  },
+};
 
 type WorkspaceSubTab = 'overview' | 'exam_form' | 'templates' | 'records' | 'imaging_ai';
 
@@ -185,6 +288,7 @@ export function MultiSpecialtyWorkspaceView({
   canWriteEmr,
   canWriteSettings,
   onOpenAiCenter,
+  onNavigateSection,
   onRequestPrint,
   onNotify,
 }: MultiSpecialtyWorkspaceViewProps) {
@@ -194,6 +298,7 @@ export function MultiSpecialtyWorkspaceView({
   const [aiModels, setAiModels] = useState<AiGovernanceModelRow[]>([]);
   const [selectedCode, setSelectedCode] = useState<MedicalSpecialtyCode>('DENTISTRY');
   const [subTab, setSubTab] = useState<WorkspaceSubTab>('overview');
+  const [showCoreHub, setShowCoreHub] = useState<boolean>(true);
 
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -893,7 +998,19 @@ export function MultiSpecialtyWorkspaceView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowCoreHub((v) => !v)}
+            aria-expanded={showCoreHub}
+            className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#173D5A] dark:text-[#4DB7BD] hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            {showCoreHub ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            <span>
+              {isAr ? 'معمارية HAKEEM CORE (12 تخصصاً)' : 'HAKEEM CORE Architecture (12)'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => void loadSpecialtyWorkspace(selectedCode)}
@@ -917,6 +1034,240 @@ export function MultiSpecialtyWorkspaceView({
           )}
         </div>
       </div>
+
+      {/* HAKEEM AI PLATFORM (Multi-Specialty) -> HAKEEM CORE + 12 Modular Specialty AI Units + Shared Core Engines */}
+      {showCoreHub && (
+        <section
+          data-testid="hakeem-core-platform-hub"
+          className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-5"
+        >
+          {/* Focal Anchor: HAKEEM CORE (المحرك الأساسي المشترك) */}
+          <div className="rounded-xl bg-[#173D5A] text-white p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="text-xs font-mono text-[#4DB7BD]">
+                HAKEEM AI PLATFORM · Multi-Specialty Modular Architecture
+              </div>
+              <h2 className="text-xl font-bold tracking-tight text-white">
+                HAKEEM CORE — {isAr ? 'المحرك الأساسي المشترك' : 'Unified Clinical Core Engine'}
+              </h2>
+              <p className="text-xs text-slate-200 max-w-3xl leading-relaxed">
+                {isAr
+                  ? 'نواة موحدة لإدارة العيادات والمستأجرين (Multi-Tenant)، الصلاحيات والأمان (RBAC)، السجل الطبي الإلكتروني (EMR)، المواعيد والفوترة، مع وحدات ذكاء طبي تخصصية مستقلة لكل عيادة.'
+                  : 'Unified multi-tenant core for RBAC security, EMR, scheduling, and billing, powering 12 plug-and-play Specialty AI clinical modules.'}
+              </p>
+            </div>
+            <div className="text-xs font-mono tabular-nums text-slate-200">
+              <span>
+                {enabledSpecialties.length}/{catalog.length} {isAr ? 'تخصص مفعل' : 'Active'}
+              </span>
+              <span className="mx-2">·</span>
+              <span>
+                {aiModels.length} {isAr ? 'نموذج محكوم' : 'Governed Models'}
+              </span>
+            </div>
+          </div>
+
+          {/* 12 Specialty AI Modular Cards Grid (2 cols on mobile -> 3/4 cols on desktop) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+            {catalog.map((spec) => {
+              const meta = SPECIALTY_AI_PRESENTATION[spec.code] ?? {
+                shortAr: spec.nameAr,
+                aiLabelEn: `${spec.code} AI`,
+                icon: Stethoscope,
+                defaultAiTab: 'specialty_copilot' as AiMedicalCenterTab,
+              };
+              const SpecIcon = meta.icon;
+              const isEnabled = spec.clinicActivation.isEnabled;
+              const isCurrent = spec.code === selectedCode;
+
+              return (
+                <div
+                  key={spec.code}
+                  className={`p-3.5 rounded-xl border transition-colors flex flex-col justify-between gap-3 ${
+                    isCurrent
+                      ? 'border-[#173D5A] dark:border-[#4DB7BD] bg-slate-50/90 dark:bg-slate-800/70'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60 hover:border-slate-300 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-[#173D5A] dark:text-white">
+                          {isAr ? meta.shortAr : spec.nameEn}
+                        </h3>
+                        <div className="text-xs font-medium text-slate-500 dark:text-slate-400 font-mono">
+                          {meta.aiLabelEn}
+                        </div>
+                      </div>
+                      <div className="w-8 h-8 rounded-lg bg-[#173D5A]/8 dark:bg-[#4DB7BD]/15 text-[#173D5A] dark:text-[#4DB7BD] flex items-center justify-center shrink-0">
+                        <SpecIcon className="w-4 h-4" />
+                      </div>
+                    </div>
+
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                      <span
+                        className={
+                          isEnabled
+                            ? 'text-[#22A06B] font-semibold'
+                            : 'text-slate-400 dark:text-slate-500'
+                        }
+                      >
+                        {isEnabled
+                          ? isAr
+                            ? 'مفعل'
+                            : 'Active'
+                          : isAr
+                          ? 'غير مفعل'
+                          : 'Inactive'}
+                      </span>
+                      <span className="mx-1.5">·</span>
+                      <span>
+                        {formatMoney(
+                          Number(spec.clinicActivation.defaultConsultationFee),
+                          currency,
+                        )}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                    <div className="flex items-center gap-1.5">
+                      {isEnabled ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedCode(spec.code);
+                            setSubTab('overview');
+                          }}
+                          className={`flex-1 h-8 px-2.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                            isCurrent
+                              ? 'bg-[#173D5A] text-white dark:bg-[#4DB7BD] dark:text-slate-950'
+                              : 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {isAr ? 'فتح العيادة' : 'Workspace'}
+                        </button>
+                      ) : canWriteSettings ? (
+                        <button
+                          type="button"
+                          onClick={openActivationManager}
+                          className="flex-1 h-8 px-2.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                        >
+                          {isAr ? 'تفعيل بالعيادة' : 'Enable'}
+                        </button>
+                      ) : null}
+
+                      {onOpenAiCenter && canReadEmr && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenAiCenter(
+                              meta.defaultAiTab,
+                              spec.code,
+                              spec.code === 'DENTISTRY' ? 'SMILE_STUDIO' : undefined,
+                            )
+                          }
+                          className="h-8 px-2.5 rounded-lg border border-[#4DB7BD]/60 text-xs font-semibold text-[#173D5A] dark:text-[#4DB7BD] hover:bg-[#4DB7BD]/10 transition-colors whitespace-nowrap"
+                        >
+                          {isAr ? 'وحدة AI' : 'Open AI'}
+                        </button>
+                      )}
+                    </div>
+
+                    {spec.code === 'DENTISTRY' && onOpenAiCenter && canReadEmr && (
+                      <div className="grid grid-cols-3 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onOpenAiCenter('dental_smile', 'DENTISTRY', 'DENTAL_XRAY_AI')}
+                          className="h-7 px-1.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[10px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                        >
+                          X-Ray AI
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenAiCenter('dental_smile', 'DENTISTRY', 'FDI_CHART_PLANNER')}
+                          className="h-7 px-1.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[10px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                        >
+                          FDI 32
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenAiCenter('dental_smile', 'DENTISTRY', 'ORTHO_SIMULATION')}
+                          className="h-7 px-1.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[10px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                        >
+                          Ortho AI
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Shared Core Engines Across All Specialties (المحركات المشتركة لجميع التخصصات) */}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs font-bold text-[#173D5A] dark:text-white">
+              {isAr
+                ? 'المحركات المشتركة لجميع التخصصات (Shared Core Engines):'
+                : 'Shared Core Engines Across All Specialties:'}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {onOpenAiCenter && canReadEmr && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAiCenter('specialty_copilot', selectedCode)}
+                  className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Bot className="w-3.5 h-3.5 text-[#4DB7BD]" />
+                  <span>AI Medical Assistant</span>
+                </button>
+              )}
+              {onOpenAiCenter && canReadEmr && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAiCenter('imaging_center', selectedCode)}
+                  className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <ScanLine className="w-3.5 h-3.5 text-[#4DB7BD]" />
+                  <span>Medical Image Analysis</span>
+                </button>
+              )}
+              {onOpenAiCenter && canReadEmr && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAiCenter('specialty_workbench', selectedCode)}
+                  className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <FlaskConical className="w-3.5 h-3.5 text-[#4DB7BD]" />
+                  <span>Clinical Decision Support</span>
+                </button>
+              )}
+              {onNavigateSection && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateSection('patients')}
+                  className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Users className="w-3.5 h-3.5 text-[#4DB7BD]" />
+                  <span>Patient Records & EMR</span>
+                </button>
+              )}
+              {onNavigateSection && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateSection('reports')}
+                  className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <BarChart3 className="w-3.5 h-3.5 text-[#4DB7BD]" />
+                  <span>Reports & Analytics</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Activated Specialties Switcher Bar */}
       <div
@@ -978,13 +1329,22 @@ export function MultiSpecialtyWorkspaceView({
 
             <div className="flex flex-wrap items-center gap-2">
               {onOpenAiCenter && canReadEmr && activeSpecialtyMeta.code === 'DENTISTRY' && (
-                <button
-                  type="button"
-                  onClick={() => onOpenAiCenter('dental_smile', 'DENTISTRY')}
-                  className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#173D5A] text-white hover:bg-[#102B40] transition-colors whitespace-nowrap"
-                >
-                  {isAr ? 'استوديو AI Smile Design' : 'Open AI Smile Design'}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onOpenAiCenter('dental_smile', 'DENTISTRY', 'SMILE_STUDIO')}
+                    className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#173D5A] text-white hover:bg-[#102B40] transition-colors whitespace-nowrap"
+                  >
+                    {isAr ? 'استوديو AI Smile Design' : 'Open AI Smile Design'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenAiCenter('dental_smile', 'DENTISTRY', 'ORTHO_SIMULATION')}
+                    className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                  >
+                    {isAr ? 'محاكاة تقويم الأسنان AI' : 'AI Orthodontic Sim'}
+                  </button>
+                </>
               )}
               {onOpenAiCenter && canReadEmr && activeSpecialtyMeta.code !== 'DENTISTRY' && (
                 <button

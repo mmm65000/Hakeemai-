@@ -18,7 +18,11 @@ import {
 import { apiFetch } from '../lib/firebase';
 import type { AppLanguage, MedicalSpecialtyCode } from '../types/hakeem';
 import { MEDICAL_SPECIALTY_REGISTRY } from '../specialties/registry';
-import { DentalSmileStudio, type PrintableImageBlock } from './DentalSmileStudio';
+import {
+  DentalSmileStudio,
+  type DentalSubMode,
+  type PrintableImageBlock,
+} from './DentalSmileStudio';
 import { MedicalImagingCenterView } from './MedicalImagingCenterView';
 import { AiAssistantView } from './AiAssistantView';
 import { VoiceClinicalScribePanel } from './VoiceClinicalScribePanel';
@@ -135,7 +139,7 @@ interface AiMedicalCenterViewProps {
   initialTab?: AiMedicalCenterTab;
   initialSpecialtyCode?: MedicalSpecialtyCode;
   initialPatientId?: number;
-  initialDentalSubMode?: 'SMILE_STUDIO' | 'FDI_CHART_PLANNER';
+  initialDentalSubMode?: DentalSubMode;
   onRequestPrint: (
     title: string,
     lines: string[],
@@ -901,13 +905,22 @@ export function AiMedicalCenterView({
         />
       )}
 
-      {/* TAB 2: HAKEEM DENTAL AI, 32-TOOTH FDI CHART & AI SMILE DESIGN */}
+      {/* TAB 2: HAKEEM DENTAL AI, 32-TOOTH FDI CHART, DENTAL X-RAY AI & ORTHODONTIC SIMULATION */}
       {activeTab === 'dental_smile' && canReadEmr && (
         <DentalSmileStudio
           language={language}
           canWriteEmr={canWriteEmr}
+          canUseAi={canUseAi}
           initialPatientId={initialPatientId}
           initialSubMode={initialDentalSubMode}
+          onOpenDentalCopilot={(patId) => {
+            setSelectedSpecialty('DENTISTRY');
+            setClinicalQuestion(SPECIALTY_COPILOT_PROMPTS.DENTISTRY ?? '');
+            if (patId) {
+              setSelectedPatientId(patId);
+            }
+            setActiveTab('specialty_copilot');
+          }}
           onRequestPrint={onRequestPrint}
           onNotify={onNotify}
           onDataChanged={() => void loadAiEngineOverview()}

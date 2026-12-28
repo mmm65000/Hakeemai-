@@ -11,15 +11,15 @@
    - Shared across all 12 specialties: `patients`, `appointments`, `doctors`, `medical_visits`, `medical_records`, `vital_signs`, `prescriptions`, `medications`, `inventory`, `invoices`, `payments`, `expenses`, `laboratory_orders`, `radiology_orders`.
    - Never duplicated per specialty.
 
-3. **Multi-Specialty Clinical Registry (`src/specialties/registry.ts`, `src/routes/specialtyRoutes.ts`, `src/components/MultiSpecialtyWorkspaceView.tsx`)**
-   - Declarative definitions for all 12 specialties (`DENTISTRY`, `INTERNAL_MEDICINE`, `DERMATOLOGY`, `CARDIOLOGY`, `OPHTHALMOLOGY`, `ORTHOPEDICS`, `PEDIATRICS`, `OBGYN`, `RADIOLOGY`, `ENT`, `PHYSIOTHERAPY`, `COSMETIC_MEDICINE`).
+3. **Multi-Specialty Clinical Registry & HAKEEM CORE Hub (`src/specialties/registry.ts`, `src/routes/specialtyRoutes.ts`, `src/components/MultiSpecialtyWorkspaceView.tsx`)**
+   - Declarative definitions for all 12 specialties (`DENTISTRY`, `INTERNAL_MEDICINE`, `DERMATOLOGY`, `CARDIOLOGY`, `OPHTHALMOLOGY`, `ORTHOPEDICS`, `PEDIATRICS`, `OBGYN`, `RADIOLOGY`, `ENT`, `PHYSIOTHERAPY`, `COSMETIC_MEDICINE`), unified `HAKEEM CORE` architecture hub, and Shared Core Engines bar (`AI Medical Assistant`, `Medical Image Analysis`, `Clinical Decision Support`, `Patient Records & EMR`, `Reports & Analytics`).
    - Adding a 13th specialty requires only registering a new descriptor in `src/specialties/registry.ts` and running catalog sync (`ensureMultiSpecialtyCatalogSeed`).
 
-4. **Medical Imaging Center (`src/components/MedicalImagingCenterView.tsx`, `/api/imaging/*`)**
-   - Manages `imaging_studies`, immutable original `medical_images` (`is_original = true`), `imaging_annotations` (ROI boxes, tooth markers, millimeter measurements), short-lived HMAC-SHA256 signed image streaming (`/api/imaging/stream/:token`), and anti-patient-mixing longitudinal study comparisons.
+4. **Medical Imaging Center & Dental X-Ray AI (`src/components/MedicalImagingCenterView.tsx`, `/api/imaging/*`)**
+   - Manages `imaging_studies`, immutable original `medical_images` (`is_original = true`), side-by-side `Original vs Annotated ROI` split viewing (`Panoramic`, `Periapical`, `Bitewing`, `CBCT`, `DICOM`), `imaging_annotations` (ROI boxes, tooth markers, millimeter measurements), short-lived HMAC-SHA256 signed image streaming (`/api/imaging/stream/:token`), and anti-patient-mixing longitudinal study comparisons.
 
-5. **Advanced Dental AI & Smile Design (`src/components/DentalSmileStudio.tsx`, `src/components/DentalChartAndPlanner.tsx`, `/api/ai-engine/smile-design/*`)**
-   - Depends on `Medical Imaging Center` for original `SMILE_PHOTO` / `INTRAORAL_PHOTO` ingestion, `HAKEEM AI ENGINE` for planning & audit logging, 32-tooth FDI Odontogram charting, and `ai_generated_images` for separate watermarked simulation storage (`AI GENERATED SIMULATION — NOT A CLINICAL RESULT`).
+5. **4-Pillar HAKEEM Dental AI Suite (`src/components/DentalSmileStudio.tsx`, `src/components/DentalChartAndPlanner.tsx`, `src/components/OrthodonticSimulationStudio.tsx`, `/api/ai-engine/smile-design/*`, `/api/dental/*`)**
+   - Covers (A) AI Smile Design Studio with permanent `AI GENERATED SIMULATION — NOT A CLINICAL RESULT` watermark, (B) Dental X-Ray AI with Original-vs-Annotated ROI side-by-side split, (C) 32-tooth FDI Odontogram & Dental Copilot treatment planner with itemized Accounting invoice generation, and (D) Interactive AI Orthodontic Simulation Studio with interproximal IPR/spacing diamond markers (`.5`, `.3`, `.2` mm), `0..N` stage scrubber player, multi-angle Before/After visual comparison, and mandatory clinical governance disclaimer.
 
 6. **Central HAKEEM AI Engine & Specialty Workbenches (`src/services/hakeemAiEngine.ts`, `src/utils/aiGovernanceLogic.ts`, `src/utils/specialtyClinicalCalculators.ts`, `src/components/AiMedicalCenterView.tsx`, `src/components/SpecialtyAiWorkbenchPanel.tsx`)**
    - Routes tasks across `GOOGLE_GEMINI` (`@google/genai`), `VISUAL_SIMULATION`, deterministic specialty clinical calculators (Internal Medicine Rx/Lab safety, Cardiology ECG QTc/Echo LVEF, Dermatology ABCDE, Ophthalmology/Orthopedics metrics), and gated `SPECIALIZED_MEDICAL` adapters.

@@ -54,7 +54,10 @@ import {
   AiMedicalCenterView,
   type AiMedicalCenterTab,
 } from './components/AiMedicalCenterView';
-import type { PrintableImageBlock } from './components/DentalSmileStudio';
+import type {
+  DentalSubMode,
+  PrintableImageBlock,
+} from './components/DentalSmileStudio';
 import { SuperAdminAndSettingsView } from './components/SuperAdminAndSettingsView';
 import { MultiSpecialtyWorkspaceView } from './components/MultiSpecialtyWorkspaceView';
 
@@ -113,7 +116,7 @@ export default function App() {
     tab: AiMedicalCenterTab;
     specialtyCode?: MedicalSpecialtyCode;
     patientId?: number;
-    dentalSubMode?: 'SMILE_STUDIO' | 'FDI_CHART_PLANNER';
+    dentalSubMode?: DentalSubMode;
   } | null>(null);
 
   // Sync HTML dir/lang and Dark Mode class
@@ -743,10 +746,11 @@ export default function App() {
                 canReadEmr={can('emr:read')}
                 canWriteEmr={can('emr:write')}
                 canWriteSettings={can('settings:write')}
-                onOpenAiCenter={(tab, specialtyCode) => {
-                  setAiLaunchConfig({ tab, specialtyCode });
+                onOpenAiCenter={(tab, specialtyCode, dentalSubMode) => {
+                  setAiLaunchConfig({ tab, specialtyCode, dentalSubMode });
                   setActiveSection('ai');
                 }}
+                onNavigateSection={(sec) => setActiveSection(sec)}
                 onRequestPrint={handleRequestPrint}
                 onNotify={showToast}
               />

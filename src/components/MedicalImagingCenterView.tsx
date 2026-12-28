@@ -103,6 +103,8 @@ interface MedicalImagingCenterViewProps {
   canUseAi: boolean;
   initialSpecialtyFilter?: string;
   initialPatientId?: number;
+  dentalXrayOnly?: boolean;
+  defaultSplitOriginalAnnotated?: boolean;
   onRequestPrint: (
     title: string,
     lines: string[],
@@ -110,6 +112,16 @@ interface MedicalImagingCenterViewProps {
   ) => void;
   onNotify: (msg: string, type?: 'success' | 'error') => void;
 }
+
+const DENTAL_XRAY_MODALITIES = [
+  'PANORAMIC_XRAY',
+  'PERIAPICAL_XRAY',
+  'BITEWING_XRAY',
+  'CBCT',
+  'DICOM',
+] as const;
+
+const DENTAL_XRAY_MODALITY_SET = new Set<string>(DENTAL_XRAY_MODALITIES);
 
 const MODALITY_OPTIONS: Array<{ code: string; labelAr: string; labelEn: string }> = [
   { code: 'PANORAMIC_XRAY', labelAr: 'أشعة بانوراما الأسنان (OPG)', labelEn: 'Dental Panoramic X-Ray' },
@@ -133,6 +145,8 @@ export function MedicalImagingCenterView({
   canUseAi,
   initialSpecialtyFilter,
   initialPatientId,
+  dentalXrayOnly = false,
+  defaultSplitOriginalAnnotated = false,
   onRequestPrint,
   onNotify,
 }: MedicalImagingCenterViewProps) {
@@ -152,6 +166,9 @@ export function MedicalImagingCenterView({
   const [brightness, setBrightness] = useState<number>(100);
   const [contrast, setContrast] = useState<number>(105);
   const [invertRadiograph, setInvertRadiograph] = useState<boolean>(false);
+  const [splitOriginalAnnotated, setSplitOriginalAnnotated] = useState<boolean>(
+    Boolean(defaultSplitOriginalAnnotated || dentalXrayOnly),
+  );
   const [compareStudyId, setCompareStudyId] = useState<number>(0);
   const [comparisonPayload, setComparisonPayload] = useState<{
     daysBetween?: number;
@@ -219,7 +236,10 @@ export function MedicalImagingCenterView({
         apiFetch<{ patients: PatientBasicOption[] }>('/api/patients?pageSize=60'),
       ]);
 
-      const list = studiesRes.studies ?? [];
+      const rawList = studiesRes.studies ?? [];
+      const list = dentalXrayOnly
+        ? rawList.filter((s) => DENTAL_XRAY_MODALITY_SET.has(s.modality))
+        : rawList;
       setStudies(list);
       setPatients(patRes.patients ?? []);
       if (patRes.patients?.[0] && upPatientId === 0) {
@@ -347,6 +367,14 @@ export function MedicalImagingCenterView({
     if (modalityFilter === 'ALL') return studies;
     return studies.filter((s) => s.modality === modalityFilter);
   }, [studies, modalityFilter]);
+
+  const visibleModalityOptions = useMemo(
+    () =>
+      dentalXrayOnly
+        ? MODALITY_OPTIONS.filter((m) => DENTAL_XRAY_MODALITY_SET.has(m.code))
+        : MODALITY_OPTIONS,
+    [dentalXrayOnly],
+  );
 
   const primaryImage = studyDetail?.images?.[0] ?? null;
   const samePatientComparableStudies = useMemo(
@@ -638,6 +666,26 @@ export function MedicalImagingCenterView({
 
   return (
     <div className="space-y-6">
+      {dentalXrayOnly && (
+        <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 max-w-3xl">
+            <h3 className="text-sm font-bold text-[#173D5A] dark:text-white">
+              {isAr
+                ? 'B. تحليل ومراجعة أشعة الأسنان — Dental X-Ray AI (الأصل المحمي بجانب طبقة العلامات والقياسات)'
+                : 'B. Dental X-Ray AI — Protected Original Side-by-Side with Annotated ROI Review'}
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              {isAr
+                ? 'يدعم Panoramic X-Ray · Periapical X-Ray · Bitewing X-Ray · CBCT · DICOM لتحديد المناطق التي تحتاج لمراجعة سريرية (اشتباه تسوس، فقدان عظم سنخي، آفات ذروة الجذر) وعرض القياسات المساعدة بالمليمتر مع ربط النتائج بالصورة الأصلية تحت حوكمة النماذج المعتمدة.'
+                : 'Supports Panoramic, Periapical, Bitewing, CBCT, and DICOM dental radiographs with side-by-side Original vs Annotated ROI comparison.'}
+            </p>
+          </div>
+          <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+            Panoramic · Periapical · Bitewing · CBCT · DICOM
+          </div>
+        </div>
+      )}
+
       {/* Toolbar Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -650,8 +698,16 @@ export function MedicalImagingCenterView({
             onChange={(e) => setModalityFilter(e.target.value)}
             className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
           >
-            <option value="ALL">{isAr ? 'جميع الدراسات والصور الطبية' : 'All Modalities'}</option>
-            {MODALITY_OPTIONS.map((m) => (
+            <option value="ALL">
+              {dentalXrayOnly
+                ? isAr
+                  ? 'جميع أشعة الأسنان (Panoramic / Periapical / Bitewing / CBCT)'
+                  : 'All Dental Radiographs'
+                : isAr
+                ? 'جميع الدراسات والصور الطبية'
+                : 'All Modalities'}
+            </option>
+            {visibleModalityOptions.map((m) => (
               <option key={m.code} value={m.code}>
                 {isAr ? m.labelAr : m.labelEn}
               </option>
@@ -899,24 +955,44 @@ export function MedicalImagingCenterView({
                   </button>
                 </div>
 
-                {/* Longitudinal Same-Patient Comparison Selector + Add ROI Toggle */}
+                {/* Original-vs-Annotated Split + Longitudinal Same-Patient Comparison + Add ROI Toggle */}
                 <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCompareStudyId(0);
+                      setSplitOriginalAnnotated((prev) => !prev);
+                    }}
+                    aria-pressed={splitOriginalAnnotated && !comparisonStudy}
+                    className={`h-8 px-2.5 rounded-md border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                      splitOriginalAnnotated && !comparisonStudy
+                        ? 'bg-[#173D5A] text-white border-[#173D5A] dark:bg-[#4DB7BD] dark:text-slate-950'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    <Columns2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {isAr
+                        ? 'الأصل بجانب طبقة التحليل'
+                        : 'Original vs Annotated'}
+                    </span>
+                  </button>
+
                   <div className="inline-flex items-center gap-1.5 min-w-0">
-                    <Columns2 className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                     <select
                       aria-label={isAr ? 'مقارنة زمنية لنفس المريض' : 'Same-patient longitudinal comparison'}
                       value={compareStudyId}
                       onChange={(e) => setCompareStudyId(Number(e.target.value))}
-                      className="h-8 px-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs max-w-[175px] sm:max-w-[210px]"
+                      className="h-8 px-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs max-w-[175px] sm:max-w-[200px]"
                     >
                       <option value={0}>
                         {samePatientComparableStudies.length > 0
                           ? isAr
-                            ? 'بدون مقارنة جانبية (نفس المريض)'
-                            : 'Single View (Same-Patient Compare)'
+                            ? 'مقارنة بدراسة أخرى لنفس المريض'
+                            : 'Compare Prior Study'
                           : isAr
                           ? 'لا توجد دراسة أخرى لنفس المريض'
-                          : 'No other study for this patient'}
+                          : 'No other study for patient'}
                       </option>
                       {samePatientComparableStudies.map((s) => (
                         <option key={s.id} value={s.id}>
@@ -983,15 +1059,72 @@ export function MedicalImagingCenterView({
                 </div>
               )}
 
-              {/* Interactive Dark-Room Canvas Viewport (Single or Side-by-Side Comparison) */}
+              {/* Interactive Dark-Room Canvas Viewport (Original vs Annotated Side-by-Side, Prior Study Compare, or Single View) */}
               <div
                 className={`grid gap-3 ${
-                  comparisonStudy?.primaryImage?.contentDataUrl
+                  comparisonStudy?.primaryImage?.contentDataUrl || splitOriginalAnnotated
                     ? 'grid-cols-1 md:grid-cols-2'
                     : 'grid-cols-1'
                 }`}
               >
-                <div className="rounded-xl bg-slate-950 border border-slate-800 overflow-auto max-h-[450px] p-2 flex items-center justify-center">
+                {/* Pane 1 (When splitOriginalAnnotated is active without prior-study comparison): Clean Protected Original Image */}
+                {splitOriginalAnnotated && !comparisonStudy && (
+                  <div
+                    data-testid="xray-original-pane"
+                    className="rounded-xl bg-slate-950 border border-slate-800 overflow-auto max-h-[450px] p-2 flex flex-col items-center justify-center"
+                  >
+                    <div className="w-full flex items-center justify-between px-2 pb-1.5 text-[11px] font-medium text-slate-300">
+                      <span>
+                        {isAr
+                          ? '01. الصورة الأصلية المحمية (بدون علامات تحليل)'
+                          : '01. Protected Original Radiograph (Unmodified)'}
+                      </span>
+                      <span className="font-mono text-[10px] text-emerald-400">is_original=true</span>
+                    </div>
+                    <div
+                      className="relative inline-block"
+                      style={{
+                        width: `${zoomPercent}%`,
+                        filter: `brightness(${brightness}%) contrast(${contrast}%) ${
+                          invertRadiograph ? 'invert(1)' : ''
+                        }`,
+                      }}
+                    >
+                      {(signedLinkState?.imageId === primaryImage.id
+                        ? signedLinkState.signedStreamUrl
+                        : primaryImage.contentDataUrl) && (
+                        <img
+                          src={
+                            (signedLinkState?.imageId === primaryImage.id
+                              ? signedLinkState.signedStreamUrl
+                              : primaryImage.contentDataUrl) ?? ''
+                          }
+                          alt={`${studyDetail.study.studyTitle} (Original)`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-auto rounded block select-none"
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Pane 2 (or Single Main Pane): Annotated ROI & Measurements Layer */}
+                <div
+                  data-testid="xray-annotated-pane"
+                  className="rounded-xl bg-slate-950 border border-slate-800 overflow-auto max-h-[450px] p-2 flex flex-col items-center justify-center"
+                >
+                  {splitOriginalAnnotated && !comparisonStudy && (
+                    <div className="w-full flex items-center justify-between px-2 pb-1.5 text-[11px] font-medium text-[#4DB7BD]">
+                      <span>
+                        {isAr
+                          ? '02. طبقة التحليل ومناطق المراجعة والقياسات (Annotated ROI)'
+                          : '02. Annotated Analysis & Measurements Layer'}
+                      </span>
+                      <span className="font-mono tabular-nums text-[10px] text-slate-300">
+                        ROI: {studyDetail.annotations.length}
+                      </span>
+                    </div>
+                  )}
                   <div
                     onClick={handleImageCanvasClick}
                     className={`relative inline-block transition-transform ${
@@ -1109,6 +1242,47 @@ export function MedicalImagingCenterView({
                       className="text-slate-500 hover:text-slate-800"
                     >
                       <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Quick Dental Radiographic Review ROI Templates */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-slate-500">
+                      {isAr ? 'قوالب مراجعة سريعة:' : 'Quick Dental Review:'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAnnType('ROI_BOX');
+                        setAnnLabel(isAr ? 'منطقة مراجعة اشتباه تسوس سني' : 'Suspected Caries Review ROI');
+                        setAnnNotes(isAr ? 'منطقة تتطلب فحصاً سريرياً مباشراً بالمسبار' : 'Requires direct clinical examination');
+                      }}
+                      className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium"
+                    >
+                      {isAr ? 'مراجعة اشتباه تسوس' : 'Suspected Caries ROI'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAnnType('MEASUREMENT');
+                        setAnnLabel(isAr ? 'قياس مستوى العظم السنخي' : 'Alveolar Bone Level');
+                        setAnnMeasurement('3.2');
+                        setAnnNotes(isAr ? 'قياس مساعد بالمليمتر لمراجعة الطبيب' : 'Assistive mm measurement for dentist review');
+                      }}
+                      className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium"
+                    >
+                      {isAr ? 'قياس فقدان العظم (mm)' : 'Bone Loss Measure (mm)'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAnnType('TOOTH_MARKER');
+                        setAnnLabel(isAr ? 'مراجعة ذروة الجذر Periapical' : 'Root Apex Review Marker');
+                        setAnnNotes(isAr ? 'فحص شفافية حول ذروية محتملة' : 'Inspect periapical radiolucency');
+                      }}
+                      className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium"
+                    >
+                      {isAr ? 'مراجعة ذروة الجذر' : 'Root Apex Marker'}
                     </button>
                   </div>
 
