@@ -108,10 +108,12 @@ export default function App() {
     images?: PrintableImageBlock[];
   } | null>(null);
 
-  // Deep-link target when launching AI Medical Center from a Specialty Workspace
+  // Deep-link target when launching AI Medical Center from a Specialty Workspace or Patient Chart
   const [aiLaunchConfig, setAiLaunchConfig] = useState<{
     tab: AiMedicalCenterTab;
     specialtyCode?: MedicalSpecialtyCode;
+    patientId?: number;
+    dentalSubMode?: 'SMILE_STUDIO' | 'FDI_CHART_PLANNER';
   } | null>(null);
 
   // Sync HTML dir/lang and Dark Mode class
@@ -755,6 +757,14 @@ export default function App() {
                 currency={currency}
                 canWritePatients={can('patients:write')}
                 canWriteEmr={can('emr:write')}
+                onOpenAiForPatient={
+                  can('emr:read')
+                    ? (tab, patientId, dentalSubMode) => {
+                        setAiLaunchConfig({ tab, patientId, dentalSubMode });
+                        setActiveSection('ai');
+                      }
+                    : undefined
+                }
                 onRequestPrint={handleRequestPrint}
                 onNotify={showToast}
               />
@@ -804,6 +814,8 @@ export default function App() {
                 canUseAi={can('ai:use')}
                 initialTab={aiLaunchConfig?.tab}
                 initialSpecialtyCode={aiLaunchConfig?.specialtyCode}
+                initialPatientId={aiLaunchConfig?.patientId}
+                initialDentalSubMode={aiLaunchConfig?.dentalSubMode}
                 language={language}
                 onRequestPrint={handleRequestPrint}
                 onNotify={showToast}

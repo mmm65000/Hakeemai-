@@ -58,13 +58,14 @@ import {
   reviewAiResultByPhysician,
 } from '../services/hakeemAiEngine.ts';
 
+export const signedMedicalImageStreamRouter = Router();
 export const imagingAndAiRouter = Router();
 
 const ALLOWED_STREAM_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const SAFE_ASSETS_BASE_DIR = path.resolve(process.cwd(), 'src', 'assets', 'images');
 
 // Short-lived HMAC-SHA256 signed private image stream endpoint (verifies cryptographic signature, TTL expiry, and tenant/patient DB ownership)
-imagingAndAiRouter.get('/imaging/stream/:token', async (req, res) => {
+signedMedicalImageStreamRouter.get('/imaging/stream/:token', async (req, res) => {
   try {
     const rawToken = typeof req.params['token'] === 'string' ? req.params['token'].trim() : '';
     const verified = verifySignedMedicalImageToken(rawToken);

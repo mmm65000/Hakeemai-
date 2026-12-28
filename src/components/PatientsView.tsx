@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Activity,
   Archive,
   ArrowRight,
   FileText,
+  FlaskConical,
   FolderOpen,
+  Mic,
   Plus,
   Printer,
   Search,
+  Smile,
   Stethoscope,
   Upload,
   X,
@@ -50,6 +54,11 @@ interface PatientsViewProps {
   currency: string;
   canWritePatients: boolean;
   canWriteEmr: boolean;
+  onOpenAiForPatient?: (
+    tab: 'health_timeline' | 'specialty_workbench' | 'dental_smile' | 'voice_scribe',
+    patientId: number,
+    dentalSubMode?: 'SMILE_STUDIO' | 'FDI_CHART_PLANNER',
+  ) => void;
   onRequestPrint: (title: string, lines: string[]) => void;
   onNotify: (msg: string, type?: 'success' | 'error') => void;
 }
@@ -58,6 +67,7 @@ export function PatientsView({
   currency,
   canWritePatients,
   canWriteEmr,
+  onOpenAiForPatient,
   onRequestPrint,
   onNotify,
 }: PatientsViewProps) {
@@ -391,6 +401,45 @@ export function PatientsView({
                 )}
               </div>
             </div>
+
+            {onOpenAiForPatient && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onOpenAiForPatient('health_timeline', pat.id)}
+                  className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#173D5A] dark:text-[#4DB7BD] hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Activity className="w-3.5 h-3.5 shrink-0" />
+                  <span>الخط الزمني الذكي</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenAiForPatient('specialty_workbench', pat.id)}
+                  className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#173D5A] dark:text-[#4DB7BD] hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+                  <span>فحص التحاليل والتعارضات AI</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenAiForPatient('dental_smile', pat.id, 'FDI_CHART_PLANNER')
+                  }
+                  className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#173D5A] dark:text-[#4DB7BD] hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Smile className="w-3.5 h-3.5 shrink-0" />
+                  <span>مخطط الأسنان FDI</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenAiForPatient('voice_scribe', pat.id)}
+                  className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#173D5A] dark:text-[#4DB7BD] hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Mic className="w-3.5 h-3.5 shrink-0" />
+                  <span>الإملاء الصوتي السريري</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Profile Navigation Tabs */}

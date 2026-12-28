@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   ALL_FDI_PERMANENT_TEETH,
   ORTHODONTIC_NON_CLINICAL_DISCLAIMER_AR,
+  buildDentalPlanInvoiceLineItems,
   buildIllustrativeOrthodonticRoadmap,
   calculateDentalPlanMetrics,
   computeDmftAndChartSummary,
+  extractDentalPlanIdFromInvoiceItemDescription,
   getToothAnatomicalLabel,
   isValidFdiTooth,
   mergeAndSortHealthTimeline,
@@ -56,6 +58,38 @@ test('calculateDentalPlanMetrics computes total, completed, remaining cost and c
   assert.equal(metrics.totalPhasesCount, 3);
   assert.equal(metrics.completedPhasesCount, 1);
   assert.equal(metrics.completionPercent, 33);
+});
+
+test('buildDentalPlanInvoiceLineItems builds positive-fee itemized lines with deterministic idempotency marker', () => {
+  const items = buildDentalPlanInvoiceLineItems(42, 'تجميل الأسنان الأمامية بقشور إيماكس', [
+    {
+      phaseOrder: 1,
+      toothNumber: '11',
+      procedureCode: 'D2962',
+      procedureName: 'قشرة خزفية سن 11',
+      estimatedFee: 4500,
+    },
+    {
+      phaseOrder: 2,
+      toothNumber: '21',
+      procedureCode: 'D2962',
+      procedureName: 'قشرة خزفية سن 21',
+      estimatedFee: 4500,
+    },
+    {
+      phaseOrder: 3,
+      toothNumber: '12',
+      procedureCode: 'D0120',
+      procedureName: 'متابعة مجانية',
+      estimatedFee: 0,
+    },
+  ]);
+
+  assert.equal(items.length, 2);
+  assert.equal(items[0].unitPrice, 4500);
+  assert.equal(items[1].lineTotal, 4500);
+  assert.equal(extractDentalPlanIdFromInvoiceItemDescription(items[0].description), 42);
+  assert.equal(extractDentalPlanIdFromInvoiceItemDescription('كشف عام بدون علامة خطة أسنان'), null);
 });
 
 test('buildIllustrativeOrthodonticRoadmap produces 4 stages and includes mandatory non-clinical disclaimer', () => {

@@ -17,9 +17,11 @@ import {
   dentalToothConditions,
   dentalTreatmentPlans,
   doctorApprovals,
+  doctorCommissions,
   doctors,
   imagingStudies,
   inventory,
+  invoiceItems,
   invoices,
   laboratoryOrders,
   medicalRecords,
@@ -39,6 +41,7 @@ import {
   type VoiceStructuredSoapDraft,
 } from '../db/schema.ts';
 import {
+  requireAnyPermission,
   requireAuth,
   requirePermission,
   requireTenant,
@@ -47,17 +50,26 @@ import {
 import {
   parsePositiveInt,
   rejectCrossTenantPayload,
+  verifyBranchInTenant,
   verifyDoctorInTenant,
   verifyPatientInTenant,
 } from '../utils/tenantGuard.ts';
-import { calculateAge, hasPermission, sanitizePatientContextForAi } from '../utils/clinicalLogic.ts';
+import {
+  calculateAge,
+  computeInvoiceTotals,
+  hasPermission,
+  sanitizePatientContextForAi,
+} from '../utils/clinicalLogic.ts';
 import {
   DENTAL_CONDITION_CODES,
   DENTAL_SURFACES,
   ORTHODONTIC_NON_CLINICAL_DISCLAIMER_AR,
+  buildDentalPlanInvoiceLineItems,
   buildIllustrativeOrthodonticRoadmap,
   calculateDentalPlanMetrics,
   computeDmftAndChartSummary,
+  extractDentalPlanIdFromInvoiceItemDescription,
+  formatDentalPlanInvoiceMarker,
   isValidFdiTooth,
   mergeAndSortHealthTimeline,
   type HealthTimelineEvent,
@@ -87,21 +99,6 @@ function getServerGeminiClient(): GoogleGenAI {
     apiKey,
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
-}
-
-function parseChronicDiseasesList(
-  raw: string | null | undefined,
-): Array<{ id: number; diseaseName: string; status: string }> {
-  if (!raw || !raw.trim()) return [];
-  return raw
-    .split(/[,،;\n]+/)
-    .map((item) => item.trim())
-    .filter(Boolean)
-    .map((diseaseName, idx) => ({
-      id: idx + 1,
-      diseaseName,
-      status: 'ACTIVE',
-    }));
 }
 
 function parseChronicDiseasesList(
@@ -477,16 +474,57 @@ advancedClinicalRouter.get(
         .orderBy(desc(dentalTreatmentPlans.createdAt))
         .limit(50);
 
-      const plans = rows.map((r) => ({
-        ...r.plan,
-        currency: r.plan.currency || tenantRow?.currency || 'EGP',
-        patientName: r.patientName,
-        patientMrn: r.patientMrn,
-        doctorName: r.doctorName,
-        consentTitle: r.consentTitle,
-        consentGrantedBy: r.consentGrantedBy,
-        metrics: calculateDentalPlanMetrics(r.plan.phasesJson ?? []),
-      }));
+      const linkedDentalInvoiceRows =
+        rows.length > 0
+          ? await db
+              .select({
+                description: invoiceItems.description,
+                invoiceId: invoices.id,
+                invoiceNumber: invoices.invoiceNumber,
+                invoiceStatus: invoices.status,
+              })
+              .from(invoiceItems)
+              .innerJoin(invoices, eq(invoiceItems.invoiceId, invoices.id))
+              .where(
+                and(
+                  eq(invoiceItems.tenantId, tenantId),
+                  sql`${invoiceItems.description} LIKE '[DENTAL-PLAN-#%'`,
+                  sql`${invoices.status} <> 'CANCELLED'`,
+                ),
+              )
+          : [];
+
+      const linkedInvoiceByPlanId = new Map<
+        number,
+        { invoiceId: number; invoiceNumber: string; invoiceStatus: string }
+      >();
+      for (const itemRow of linkedDentalInvoiceRows) {
+        const extractedPlanId = extractDentalPlanIdFromInvoiceItemDescription(itemRow.description);
+        if (extractedPlanId && !linkedInvoiceByPlanId.has(extractedPlanId)) {
+          linkedInvoiceByPlanId.set(extractedPlanId, {
+            invoiceId: itemRow.invoiceId,
+            invoiceNumber: itemRow.invoiceNumber,
+            invoiceStatus: itemRow.invoiceStatus,
+          });
+        }
+      }
+
+      const plans = rows.map((r) => {
+        const linkedInv = linkedInvoiceByPlanId.get(r.plan.id) ?? null;
+        return {
+          ...r.plan,
+          currency: r.plan.currency || tenantRow?.currency || 'EGP',
+          patientName: r.patientName,
+          patientMrn: r.patientMrn,
+          doctorName: r.doctorName,
+          consentTitle: r.consentTitle,
+          consentGrantedBy: r.consentGrantedBy,
+          linkedInvoiceId: linkedInv?.invoiceId ?? null,
+          linkedInvoiceNumber: linkedInv?.invoiceNumber ?? null,
+          linkedInvoiceStatus: linkedInv?.invoiceStatus ?? null,
+          metrics: calculateDentalPlanMetrics(r.plan.phasesJson ?? []),
+        };
+      });
 
       res.json({ plans });
     } catch (error) {
@@ -753,6 +791,171 @@ advancedClinicalRouter.post(
     } catch (error) {
       console.error('POST /api/dental/treatment-plans/:id/approve error:', error);
       res.status(500).json({ error: 'تعذر اعتماد خطة علاج الأسنان.' });
+    }
+  },
+);
+
+advancedClinicalRouter.post(
+  '/dental/treatment-plans/:id/create-invoice',
+  requireAnyPermission(['finance:write', 'emr:write']),
+  async (req: AuthRequest, res) => {
+    try {
+      const ctx = req.authContext!;
+      const tenantId = ctx.tenantId!;
+      const planId = parsePositiveInt(req.params.id);
+      if (!planId) {
+        res.status(400).json({ error: 'معرف خطة علاج الأسنان غير صالح.' });
+        return;
+      }
+
+      const [existingPlan] = await db
+        .select()
+        .from(dentalTreatmentPlans)
+        .where(
+          and(
+            eq(dentalTreatmentPlans.id, planId),
+            eq(dentalTreatmentPlans.tenantId, tenantId),
+          ),
+        )
+        .limit(1);
+
+      if (!existingPlan) {
+        res.status(404).json({ error: 'خطة علاج الأسنان غير موجودة في هذه العيادة.' });
+        return;
+      }
+
+      const markerPrefix = `${formatDentalPlanInvoiceMarker(existingPlan.id)}%`;
+      const [existingLinkedInvoice] = await db
+        .select({ invoice: invoices })
+        .from(invoiceItems)
+        .innerJoin(invoices, eq(invoiceItems.invoiceId, invoices.id))
+        .where(
+          and(
+            eq(invoiceItems.tenantId, tenantId),
+            eq(invoices.patientId, existingPlan.patientId),
+            sql`${invoices.status} <> 'CANCELLED'`,
+            sql`${invoiceItems.description} LIKE ${markerPrefix}`,
+          ),
+        )
+        .limit(1);
+
+      if (existingLinkedInvoice) {
+        res.status(200).json({
+          alreadyExists: true,
+          invoice: existingLinkedInvoice.invoice,
+        });
+        return;
+      }
+
+      const lineItems = buildDentalPlanInvoiceLineItems(
+        existingPlan.id,
+        existingPlan.planTitle,
+        existingPlan.phasesJson ?? [],
+      );
+      if (lineItems.length === 0) {
+        res.status(400).json({
+          error: 'لا تحتوي خطة العلاج على مراحل بتكلفة مالية موجبة لإصدار فاتورة.',
+        });
+        return;
+      }
+
+      const [[tenantRow], branchOk] = await Promise.all([
+        db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1),
+        verifyBranchInTenant(tenantId, ctx.branchId),
+      ]);
+      const safeBranchId = branchOk ? ctx.branchId : null;
+      const taxRate = Number(tenantRow?.taxRatePercent ?? 0);
+      const totals = computeInvoiceTotals(lineItems, 0, taxRate);
+
+      const createdInvoice = await db.transaction(async (tx) => {
+        const [{ count }] = await tx
+          .select({ count: sql<number>`count(*)::int` })
+          .from(invoices)
+          .where(eq(invoices.tenantId, tenantId));
+
+        const invoiceNumber = `INV-${new Date().getFullYear()}-${String(count + 1).padStart(
+          4,
+          '0',
+        )}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+
+        const [inv] = await tx
+          .insert(invoices)
+          .values({
+            tenantId,
+            branchId: safeBranchId,
+            invoiceNumber,
+            patientId: existingPlan.patientId,
+            doctorId: existingPlan.doctorId,
+            appointmentId: null,
+            subtotal: String(totals.subtotal),
+            discountAmount: '0',
+            taxAmount: String(totals.taxAmount),
+            totalAmount: String(totals.totalAmount),
+            paidAmount: '0',
+            remainingAmount: String(totals.totalAmount),
+            currency: existingPlan.currency || tenantRow?.currency || 'EGP',
+            status: 'UNPAID',
+            createdByUserId: ctx.userId,
+          })
+          .returning();
+
+        await tx.insert(invoiceItems).values(
+          lineItems.map((it) => ({
+            tenantId,
+            invoiceId: inv.id,
+            description: it.description,
+            quantity: it.quantity,
+            unitPrice: String(it.unitPrice),
+            lineTotal: String(it.lineTotal),
+          })),
+        );
+
+        const [docRow] = await tx
+          .select()
+          .from(doctors)
+          .where(and(eq(doctors.id, existingPlan.doctorId), eq(doctors.tenantId, tenantId)))
+          .limit(1);
+
+        if (docRow) {
+          const sharePercent = Number(docRow.revenueSharePercent ?? 0);
+          if (sharePercent > 0) {
+            const comm = Math.round(totals.totalAmount * (sharePercent / 100) * 100) / 100;
+            await tx.insert(doctorCommissions).values({
+              tenantId,
+              doctorId: docRow.id,
+              invoiceId: inv.id,
+              commissionAmount: String(comm),
+              status: 'ACCRUED',
+            });
+          }
+        }
+
+        return inv;
+      });
+
+      await recordAuditLog({
+        tenantId,
+        userId: ctx.userId,
+        actorEmail: ctx.email,
+        action: 'DENTAL_PLAN_INVOICE_CREATED',
+        entityType: 'INVOICE',
+        entityId: createdInvoice.id,
+        metadata: {
+          dentalPlanId: existingPlan.id,
+          patientId: existingPlan.patientId,
+          invoiceNumber: createdInvoice.invoiceNumber,
+          totalAmount: totals.totalAmount,
+        },
+        ipAddress: req.ip ?? null,
+      });
+
+      res.status(201).json({
+        alreadyExists: false,
+        invoice: createdInvoice,
+      });
+    } catch (error) {
+      console.error('POST /api/dental/treatment-plans/:id/create-invoice error:', error);
+      res.status(500).json({ error: 'تعذر إصدار فاتورة مالية من خطة علاج الأسنان.' });
     }
   },
 );

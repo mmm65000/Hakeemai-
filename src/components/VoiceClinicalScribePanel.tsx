@@ -59,6 +59,7 @@ interface VoiceClinicalScribePanelProps {
   canWriteEmr: boolean;
   canUseAi: boolean;
   initialSpecialtyCode?: MedicalSpecialtyCode;
+  initialPatientId?: number;
   onNotify: (msg: string, type?: 'success' | 'error') => void;
   onDataChanged?: () => void;
 }
@@ -77,6 +78,7 @@ export function VoiceClinicalScribePanel({
   canWriteEmr,
   canUseAi,
   initialSpecialtyCode,
+  initialPatientId,
   onNotify,
   onDataChanged,
 }: VoiceClinicalScribePanelProps) {
@@ -87,7 +89,7 @@ export function VoiceClinicalScribePanel({
   const [dictations, setDictations] = useState<VoiceDictationRow[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
-  const [selectedPatientId, setSelectedPatientId] = useState<number>(0);
+  const [selectedPatientId, setSelectedPatientId] = useState<number>(initialPatientId ?? 0);
   const [selectedDoctorId, setSelectedDoctorId] = useState<number>(0);
   const [selectedSpecialty, setSelectedSpecialty] = useState<MedicalSpecialtyCode>(
     initialSpecialtyCode ?? 'CARDIOLOGY',
@@ -146,7 +148,9 @@ export function VoiceClinicalScribePanel({
       setDoctors(docList);
       setDictations(dictList);
 
-      if (patList[0] && selectedPatientId === 0) {
+      if (initialPatientId && patList.some((p) => p.id === initialPatientId)) {
+        setSelectedPatientId(initialPatientId);
+      } else if (patList[0] && selectedPatientId === 0) {
         setSelectedPatientId(patList[0].id);
       }
       if (docList[0] && selectedDoctorId === 0) {

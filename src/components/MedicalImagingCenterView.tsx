@@ -4,6 +4,7 @@ import {
   Columns2,
   Crosshair,
   FilePlus2,
+  Lock,
   Printer,
   RefreshCw,
   RotateCcw,
@@ -101,6 +102,7 @@ interface MedicalImagingCenterViewProps {
   canWriteEmr: boolean;
   canUseAi: boolean;
   initialSpecialtyFilter?: string;
+  initialPatientId?: number;
   onRequestPrint: (
     title: string,
     lines: string[],
@@ -130,6 +132,7 @@ export function MedicalImagingCenterView({
   canWriteEmr,
   canUseAi,
   initialSpecialtyFilter,
+  initialPatientId,
   onRequestPrint,
   onNotify,
 }: MedicalImagingCenterViewProps) {
@@ -150,6 +153,24 @@ export function MedicalImagingCenterView({
   const [contrast, setContrast] = useState<number>(105);
   const [invertRadiograph, setInvertRadiograph] = useState<boolean>(false);
   const [compareStudyId, setCompareStudyId] = useState<number>(0);
+  const [comparisonPayload, setComparisonPayload] = useState<{
+    daysBetween?: number;
+    sameModality?: boolean;
+    annotationsDelta?: number;
+    measurementDeltaMm?: number | null;
+    signedStreamUrlA?: string | null;
+    signedStreamUrlB?: string | null;
+  } | null>(null);
+
+  // Temporary Protected Signed Medical Image Stream State
+  const [issuingSignedUrl, setIssuingSignedUrl] = useState<boolean>(false);
+  const [signedLinkState, setSignedLinkState] = useState<{
+    imageId: number;
+    signedStreamUrl: string;
+    expiresAtIso: string;
+    ttlSeconds: number;
+    sha256Checksum: string | null;
+  } | null>(null);
 
   // Interactive ROI Annotation Placement State
   const [placingAnnotation, setPlacingAnnotation] = useState<boolean>(false);
@@ -208,6 +229,8 @@ export function MedicalImagingCenterView({
       const preferred =
         preserveStudyId && list.some((s) => s.id === preserveStudyId)
           ? preserveStudyId
+          : initialPatientId && list.some((s) => s.patientId === initialPatientId)
+          ? list.find((s) => s.patientId === initialPatientId)!.id
           : list.find((s) => s.modality === 'PANORAMIC_XRAY')?.id ?? list[0]?.id ?? 0;
 
       setSelectedStudyId(preferred);
@@ -236,14 +259,89 @@ export function MedicalImagingCenterView({
 
   useEffect(() => {
     void loadStudiesAndPatients();
-  }, []);
+  }, [initialPatientId]);
 
   useEffect(() => {
     if (selectedStudyId > 0) {
       setAiGovernanceResult(null);
+      setSignedLinkState(null);
+      setCompareStudyId(0);
+      setComparisonPayload(null);
       void loadStudyDetail(selectedStudyId);
     }
   }, [selectedStudyId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const fetchComparison = async () => {
+      if (!studyDetail || !compareStudyId || compareStudyId === studyDetail.study.id) {
+        setComparisonPayload(null);
+        return;
+      }
+      try {
+        const res = await apiFetch<{
+          comparison: {
+            daysBetween?: number;
+            sameModality?: boolean;
+            annotationsDelta?: number;
+            measurementDeltaMm?: number | null;
+          };
+          studyA: { signedStreamUrl: string | null };
+          studyB: { signedStreamUrl: string | null };
+        }>(`/api/imaging/studies/${studyDetail.study.id}/compare/${compareStudyId}`);
+        if (!cancelled) {
+          setComparisonPayload({
+            ...res.comparison,
+            signedStreamUrlA: res.studyA.signedStreamUrl,
+            signedStreamUrlB: res.studyB.signedStreamUrl,
+          });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setCompareStudyId(0);
+          setComparisonPayload(null);
+          onNotify(
+            err instanceof Error ? err.message : 'تعذر إجراء المقارنة الزمنية للدراستين.',
+            'error',
+          );
+        }
+      }
+    };
+    void fetchComparison();
+    return () => {
+      cancelled = true;
+    };
+  }, [compareStudyId, studyDetail?.study.id]);
+
+  const handleIssueSignedImageLink = async () => {
+    if (!primaryImage) return;
+    setIssuingSignedUrl(true);
+    try {
+      const res = await apiFetch<{
+        imageId: number;
+        signedStreamUrl: string;
+        expiresAtIso: string;
+        ttlSeconds: number;
+        sha256Checksum: string | null;
+      }>(`/api/imaging/images/${primaryImage.id}/signed-url`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      setSignedLinkState(res);
+      onNotify(
+        isAr
+          ? 'تم إصدار وتفعيل رابط المعاينة المؤقت والموقع رقمياً (صالح لمدة 5 دقائق) وتوثيقه في سجل التدقيق.'
+          : 'Issued 5-minute HMAC-SHA256 protected image stream URL and logged in audit trail.',
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'تعذر إصدار رابط الصورة المؤقت والمحمي.',
+        'error',
+      );
+    } finally {
+      setIssuingSignedUrl(false);
+    }
+  };
 
   const filteredStudies = useMemo(() => {
     if (modalityFilter === 'ALL') return studies;
@@ -251,9 +349,19 @@ export function MedicalImagingCenterView({
   }, [studies, modalityFilter]);
 
   const primaryImage = studyDetail?.images?.[0] ?? null;
+  const samePatientComparableStudies = useMemo(
+    () =>
+      studyDetail
+        ? studies.filter(
+            (s) =>
+              s.patientId === studyDetail.study.patientId && s.id !== studyDetail.study.id,
+          )
+        : [],
+    [studies, studyDetail],
+  );
   const comparisonStudy = useMemo(
-    () => studies.find((s) => s.id === compareStudyId) ?? null,
-    [studies, compareStudyId],
+    () => samePatientComparableStudies.find((s) => s.id === compareStudyId) ?? null,
+    [samePatientComparableStudies, compareStudyId],
   );
 
   const resetViewerTransform = () => {
@@ -656,6 +764,24 @@ export function MedicalImagingCenterView({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    disabled={issuingSignedUrl}
+                    onClick={() => void handleIssueSignedImageLink()}
+                    className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-[#173D5A] dark:text-[#4DB7BD] hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                  >
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {issuingSignedUrl
+                        ? isAr
+                          ? 'جاري التوقيع...'
+                          : 'Signing...'
+                        : isAr
+                        ? 'إصدار رابط معاينة مؤقت ومحمي (5 دقائق)'
+                        : 'Issue 5-Min Protected Signed Link'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={handlePrintImagingStudy}
                     className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
                   >
@@ -675,6 +801,32 @@ export function MedicalImagingCenterView({
                   )}
                 </div>
               </div>
+
+              {/* Protected Signed Stream Verification Banner */}
+              {signedLinkState && signedLinkState.imageId === primaryImage.id && (
+                <div className="p-3 rounded-lg bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <Lock className="w-3.5 h-3.5 text-[#22A06B] shrink-0" />
+                    <strong className="font-semibold">
+                      {isAr
+                        ? 'بث محمي بتوقيع HMAC-SHA256 نشط:'
+                        : 'Active HMAC-SHA256 Protected Stream:'}
+                    </strong>
+                    <span className="font-mono text-[11px]">
+                      {signedLinkState.signedStreamUrl.slice(0, 42)}...
+                    </span>
+                  </div>
+                  <div className="font-mono tabular-nums text-[11px]">
+                    TTL: {signedLinkState.ttlSeconds}s · Expires:{' '}
+                    {new Date(signedLinkState.expiresAtIso).toLocaleTimeString(
+                      isAr ? 'ar-EG' : 'en-US',
+                    )}
+                    {signedLinkState.sha256Checksum
+                      ? ` · SHA256: ${signedLinkState.sha256Checksum.slice(0, 12)}`
+                      : ''}
+                  </div>
+                </div>
+              )}
 
               {/* Dark-Room Windowing Controls */}
               <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs">
@@ -747,24 +899,30 @@ export function MedicalImagingCenterView({
                   </button>
                 </div>
 
-                {/* Longitudinal Comparison Selector + Add ROI Toggle */}
+                {/* Longitudinal Same-Patient Comparison Selector + Add ROI Toggle */}
                 <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
                   <div className="inline-flex items-center gap-1.5 min-w-0">
                     <Columns2 className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                     <select
-                      aria-label={isAr ? 'مقارنة مع دراسة أخرى' : 'Compare with study'}
+                      aria-label={isAr ? 'مقارنة زمنية لنفس المريض' : 'Same-patient longitudinal comparison'}
                       value={compareStudyId}
                       onChange={(e) => setCompareStudyId(Number(e.target.value))}
-                      className="h-8 px-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs max-w-[160px] sm:max-w-[190px]"
+                      className="h-8 px-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs max-w-[175px] sm:max-w-[210px]"
                     >
-                      <option value={0}>{isAr ? 'بدون مقارنة جانبية' : 'Single View'}</option>
-                      {studies
-                        .filter((s) => s.id !== studyDetail.study.id)
-                        .map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.studyTitle}
-                          </option>
-                        ))}
+                      <option value={0}>
+                        {samePatientComparableStudies.length > 0
+                          ? isAr
+                            ? 'بدون مقارنة جانبية (نفس المريض)'
+                            : 'Single View (Same-Patient Compare)'
+                          : isAr
+                          ? 'لا توجد دراسة أخرى لنفس المريض'
+                          : 'No other study for this patient'}
+                      </option>
+                      {samePatientComparableStudies.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.studyTitle} ({s.modality})
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -784,6 +942,46 @@ export function MedicalImagingCenterView({
                   )}
                 </div>
               </div>
+
+              {/* Governed Same-Patient Longitudinal Comparison Metrics Bar */}
+              {comparisonStudy && comparisonPayload && (
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-[#4DB7BD]/60 text-xs text-slate-700 dark:text-slate-200 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <strong className="text-[#173D5A] dark:text-[#4DB7BD]">
+                    {isAr
+                      ? 'مقارنة زمنية محكومة (نفس المريض — منع خلط المرضى محقق):'
+                      : 'Governed Same-Patient Longitudinal Comparison:'}
+                  </strong>
+                  <span>
+                    {isAr ? 'الفاصل الزمني:' : 'Elapsed:'}{' '}
+                    <strong className="font-mono tabular-nums">
+                      {comparisonPayload.daysBetween ?? 0} {isAr ? 'يوم' : 'days'}
+                    </strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {comparisonPayload.sameModality
+                      ? isAr
+                        ? 'تطابق نوع التصوير'
+                        : 'Same Modality'
+                      : isAr
+                      ? 'مقارنة متعددة الوسائط (Cross-Modality)'
+                      : 'Cross-Modality'}
+                  </span>
+                  {comparisonPayload.measurementDeltaMm !== null &&
+                    comparisonPayload.measurementDeltaMm !== undefined && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {isAr ? 'فرق القياس المسجل (Δ ROI):' : 'Measurement Delta:'}{' '}
+                          <strong className="font-mono tabular-nums text-[#173D5A] dark:text-[#4DB7BD]">
+                            {comparisonPayload.measurementDeltaMm > 0 ? '+' : ''}
+                            {comparisonPayload.measurementDeltaMm} mm
+                          </strong>
+                        </span>
+                      </>
+                    )}
+                </div>
+              )}
 
               {/* Interactive Dark-Room Canvas Viewport (Single or Side-by-Side Comparison) */}
               <div
@@ -806,9 +1004,16 @@ export function MedicalImagingCenterView({
                       }`,
                     }}
                   >
-                    {primaryImage.contentDataUrl && (
+                    {(signedLinkState?.imageId === primaryImage.id
+                      ? signedLinkState.signedStreamUrl
+                      : primaryImage.contentDataUrl) && (
                       <img
-                        src={primaryImage.contentDataUrl}
+                        src={
+                          (signedLinkState?.imageId === primaryImage.id
+                            ? signedLinkState.signedStreamUrl
+                            : comparisonPayload?.signedStreamUrlA || primaryImage.contentDataUrl) ??
+                          ''
+                        }
                         alt={studyDetail.study.studyTitle}
                         referrerPolicy="no-referrer"
                         className="w-full h-auto rounded block select-none"
@@ -870,10 +1075,14 @@ export function MedicalImagingCenterView({
                 {comparisonStudy?.primaryImage?.contentDataUrl && (
                   <div className="rounded-xl bg-slate-950 border border-slate-800 overflow-auto max-h-[450px] p-2 flex flex-col items-center justify-center">
                     <div className="text-[11px] text-slate-300 mb-1.5 font-medium">
-                      {isAr ? 'دراسة المقارنة:' : 'Comparison:'} {comparisonStudy.studyTitle}
+                      {isAr ? 'دراسة المقارنة (نفس المريض):' : 'Same-Patient Comparison:'}{' '}
+                      {comparisonStudy.studyTitle}
                     </div>
                     <img
-                      src={comparisonStudy.primaryImage.contentDataUrl}
+                      src={
+                        comparisonPayload?.signedStreamUrlB ||
+                        comparisonStudy.primaryImage.contentDataUrl
+                      }
                       alt={comparisonStudy.studyTitle}
                       referrerPolicy="no-referrer"
                       className="w-full h-auto rounded object-contain"

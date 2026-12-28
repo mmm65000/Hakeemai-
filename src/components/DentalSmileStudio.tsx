@@ -14,7 +14,6 @@ import {
 import { apiFetch } from '../lib/firebase';
 import type { AppLanguage } from '../types/hakeem';
 import { DentalChartAndPlanner } from './DentalChartAndPlanner';
-import { DentalChartAndPlanner } from './DentalChartAndPlanner';
 
 export const MANDATORY_WATERMARK_TEXT =
   'AI GENERATED SIMULATION — NOT A CLINICAL RESULT';
@@ -95,6 +94,8 @@ export interface PrintableImageBlock {
 interface DentalSmileStudioProps {
   language: AppLanguage;
   canWriteEmr: boolean;
+  initialPatientId?: number;
+  initialSubMode?: 'SMILE_STUDIO' | 'FDI_CHART_PLANNER';
   onRequestPrint: (
     title: string,
     lines: string[],
@@ -284,6 +285,8 @@ async function renderWatermarkedSmileVariation(
 export function DentalSmileStudio({
   language,
   canWriteEmr,
+  initialPatientId,
+  initialSubMode,
   onRequestPrint,
   onNotify,
   onDataChanged,
@@ -325,10 +328,7 @@ export function DentalSmileStudio({
   const [savingVariation, setSavingVariation] = useState<boolean>(false);
   const [approvingSimId, setApprovingSimId] = useState<number | null>(null);
   const [dentalSubMode, setDentalSubMode] = useState<'SMILE_STUDIO' | 'FDI_CHART_PLANNER'>(
-    'SMILE_STUDIO',
-  );
-  const [dentalSubMode, setDentalSubMode] = useState<'SMILE_STUDIO' | 'FDI_CHART_PLANNER'>(
-    'SMILE_STUDIO',
+    initialSubMode ?? 'SMILE_STUDIO',
   );
 
   const loadDentalWorkspace = async (preservePatientId?: number, preserveImageId?: number) => {
@@ -414,8 +414,14 @@ export function DentalSmileStudio({
   };
 
   useEffect(() => {
-    void loadDentalWorkspace();
-  }, []);
+    void loadDentalWorkspace(initialPatientId);
+  }, [initialPatientId]);
+
+  useEffect(() => {
+    if (initialSubMode) {
+      setDentalSubMode(initialSubMode);
+    }
+  }, [initialSubMode]);
 
   const patientDentalPhotos = useMemo(
     () => dentalPhotos.filter((ph) => ph.patientId === selectedPatientId),

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Bot,
   CalendarCheck2,
   CreditCard,
   Layers,
@@ -25,8 +26,22 @@ interface DashboardViewProps {
   onNavigate: (section: string) => void;
 }
 
+interface ExecutiveBriefingPayload {
+  date: string;
+  metrics: {
+    todayAppointments: number | null;
+    unconfirmedBookings: number | null;
+    openInvoicesCount: number | null;
+    openInvoicesRemainingAmount: number | null;
+    lowStockMedicationsCount: number | null;
+    pendingPhysicianAiReviews: number | null;
+    enabledSpecialtiesCount: number;
+  };
+}
+
 export function DashboardView({ currency, onNavigate }: DashboardViewProps) {
   const [data, setData] = useState<DashboardMetrics | null>(null);
+  const [briefing, setBriefing] = useState<ExecutiveBriefingPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -34,8 +49,12 @@ export function DashboardView({ currency, onNavigate }: DashboardViewProps) {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiFetch<DashboardMetrics>('/api/dashboard');
-      setData(res);
+      const [dashRes, briefSettled] = await Promise.all([
+        apiFetch<DashboardMetrics>('/api/dashboard'),
+        apiFetch<ExecutiveBriefingPayload>('/api/executive-briefing').catch(() => null),
+      ]);
+      setData(dashRes);
+      setBriefing(briefSettled);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر تحميل مؤشرات العيادة.');
     } finally {
@@ -119,6 +138,84 @@ export function DashboardView({ currency, onNavigate }: DashboardViewProps) {
           </button>
         </div>
       </div>
+
+      {/* Executive Morning Clinic Briefing & AI Governance Strip (Zero-pill single-elevation) */}
+      {briefing && (
+        <section
+          aria-label="الموجز التنفيذي الصباحي وحوكمة الذكاء الطبي"
+          className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4"
+        >
+          <div className="space-y-1">
+            <div className="text-xs font-bold text-[#173D5A] dark:text-white">
+              الموجز التنفيذي اليومي للعيادة وحوكمة الاعتماد الطبي ·{' '}
+              <span className="font-mono tabular-nums font-normal text-slate-500 dark:text-slate-400">
+                {briefing.date}
+              </span>
+            </div>
+            <div className="text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>
+                التخصصات المفعلة:{' '}
+                <strong className="font-mono tabular-nums text-[#173D5A] dark:text-white">
+                  {briefing.metrics.enabledSpecialtiesCount}
+                </strong>
+              </span>
+              {briefing.metrics.pendingPhysicianAiReviews !== null && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    مقترحات AI بانتظار اعتماد الطبيب:{' '}
+                    <strong
+                      className={`font-mono tabular-nums ${
+                        briefing.metrics.pendingPhysicianAiReviews > 0
+                          ? 'text-[#E6A23C]'
+                          : 'text-[#22A06B]'
+                      }`}
+                    >
+                      {briefing.metrics.pendingPhysicianAiReviews}
+                    </strong>
+                  </span>
+                </>
+              )}
+              {briefing.metrics.unconfirmedBookings !== null && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    حجوزات بانتظار التأكيد:{' '}
+                    <strong className="font-mono tabular-nums">
+                      {briefing.metrics.unconfirmedBookings}
+                    </strong>
+                  </span>
+                </>
+              )}
+              {briefing.metrics.openInvoicesCount !== null && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    فواتير مفتوحة:{' '}
+                    <strong className="font-mono tabular-nums">
+                      {briefing.metrics.openInvoicesCount}
+                    </strong>
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('ai')}
+            className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:border-[#4DB7BD] text-xs font-semibold text-[#173D5A] dark:text-slate-100 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Bot className="w-3.5 h-3.5 text-[#4DB7BD]" />
+            <span>
+              {briefing.metrics.pendingPhysicianAiReviews &&
+              briefing.metrics.pendingPhysicianAiReviews > 0
+                ? `مراجعة مقترحات الذكاء الطبي (${briefing.metrics.pendingPhysicianAiReviews})`
+                : 'فتح مركز الذكاء الطبي AI'}
+            </span>
+          </button>
+        </section>
+      )}
 
       {/* Primary KPI Grid (14 real database indicators organized cleanly) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

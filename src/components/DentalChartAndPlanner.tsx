@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ClipboardCheck,
+  CreditCard,
   FileCheck2,
   Plus,
   Printer,
@@ -101,6 +102,9 @@ interface DentalTreatmentPlanRow {
   currency: string;
   status: string;
   clinicalDisclaimer: string;
+  linkedInvoiceId?: number | null;
+  linkedInvoiceNumber?: string | null;
+  linkedInvoiceStatus?: string | null;
   metrics: DentalPlanSummaryMetrics;
   createdAt: string;
 }
@@ -520,6 +524,8 @@ export function DentalChartAndPlanner({
     }
   };
 
+  const [creatingInvoicePlanId, setCreatingInvoicePlanId] = useState<number | null>(null);
+
   const handleApprovePlan = async (planId: number) => {
     try {
       await apiFetch(`/api/dental/treatment-plans/${planId}/approve`, {
@@ -534,6 +540,36 @@ export function DentalChartAndPlanner({
       await loadPatientDentalData(selectedPatientId);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'تعذر اعتماد الخطة.', 'error');
+    }
+  };
+
+  const handleCreatePlanInvoice = async (planId: number) => {
+    setCreatingInvoicePlanId(planId);
+    try {
+      const res = await apiFetch<{
+        alreadyExists: boolean;
+        invoice: { id: number; invoiceNumber: string; totalAmount: string; currency: string };
+      }>(`/api/dental/treatment-plans/${planId}/create-invoice`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      onNotify(
+        res.alreadyExists
+          ? isAr
+            ? `توجد فاتورة مالية مرتبطة مسبقاً بهذه الخطة (${res.invoice.invoiceNumber}) دون تكرار.`
+            : `Plan is already linked to invoice ${res.invoice.invoiceNumber}.`
+          : isAr
+          ? `تم إصدار فاتورة مالية مفصلة للخطة برقم (${res.invoice.invoiceNumber}) وترحيلها لقسم المحاسبة.`
+          : `Generated itemized clinic invoice (${res.invoice.invoiceNumber}) in Accounting.`,
+      );
+      await loadPatientDentalData(selectedPatientId);
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'تعذر إصدار الفاتورة المالية لخطة العلاج.',
+        'error',
+      );
+    } finally {
+      setCreatingInvoicePlanId(null);
     }
   };
 
@@ -1263,6 +1299,14 @@ export function DentalChartAndPlanner({
                             </span>
                           </>
                         )}
+                        {plan.linkedInvoiceNumber && (
+                          <>
+                            <span className="mx-1.5">·</span>
+                            <span className="font-mono tabular-nums text-[#173D5A] dark:text-[#4DB7BD] font-semibold">
+                              {isAr ? 'فاتورة مرتبطة:' : 'Invoice:'} {plan.linkedInvoiceNumber}
+                            </span>
+                          </>
+                        )}
                       </div>
                       <h4 className="text-sm font-bold text-[#173D5A] dark:text-white">
                         {plan.planTitle}
@@ -1288,7 +1332,7 @@ export function DentalChartAndPlanner({
                             `التشخيص السريري: ${plan.clinicalDiagnosis}`,
                             `حالة الاعتماد: ${plan.status} · الموافقة المستنيرة: ${
                               plan.consentTitle ?? 'غير مربوطة'
-                            }`,
+                            }${plan.linkedInvoiceNumber ? ` · الفاتورة: ${plan.linkedInvoiceNumber}` : ''}`,
                             ...plan.phasesJson.map(
                               (ph) =>
                                 `المرحلة ${ph.phaseOrder} [FDI ${ph.toothNumber}] (${ph.procedureCode}): ${ph.procedureName} — ${ph.estimatedFee} ${plan.currency} [${ph.status}]`,
@@ -1302,6 +1346,34 @@ export function DentalChartAndPlanner({
                         <Printer className="w-3.5 h-3.5" />
                         <span>{isAr ? 'طباعة الخطة' : 'Print Plan'}</span>
                       </button>
+
+                      {canWriteEmr && (
+                        <button
+                          type="button"
+                          disabled={creatingInvoicePlanId === plan.id}
+                          onClick={() => void handleCreatePlanInvoice(plan.id)}
+                          className={`h-9 px-3 rounded-lg border font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                            plan.linkedInvoiceNumber
+                              ? 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[#173D5A] dark:text-[#4DB7BD]'
+                              : 'border-[#173D5A] dark:border-[#4DB7BD] bg-[#173D5A] text-white hover:bg-[#102B40]'
+                          } disabled:opacity-50`}
+                        >
+                          <CreditCard className="w-3.5 h-3.5" />
+                          <span>
+                            {creatingInvoicePlanId === plan.id
+                              ? isAr
+                                ? 'جاري الفوترة...'
+                                : 'Invoicing...'
+                              : plan.linkedInvoiceNumber
+                              ? isAr
+                                ? `مُفوترة (${plan.linkedInvoiceNumber})`
+                                : `Invoiced (${plan.linkedInvoiceNumber})`
+                              : isAr
+                              ? 'إصدار فاتورة مالية للخطة'
+                              : 'Generate Clinic Invoice'}
+                          </span>
+                        </button>
+                      )}
 
                       {isApproved ? (
                         <span className="text-[#22A06B] font-semibold inline-flex items-center gap-1 px-2">

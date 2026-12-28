@@ -3,7 +3,10 @@ import { authRouter } from './routes/authRoutes.ts';
 import { clinicRouter } from './routes/clinicRoutes.ts';
 import { operationsRouter } from './routes/operationsRoutes.ts';
 import { specialtyRouter } from './routes/specialtyRoutes.ts';
-import { imagingAndAiRouter } from './routes/imagingAndAiRoutes.ts';
+import {
+  imagingAndAiRouter,
+  signedMedicalImageStreamRouter,
+} from './routes/imagingAndAiRoutes.ts';
 import { advancedClinicalRouter } from './routes/advancedClinicalRoutes.ts';
 
 export function createApiApp(): Express {
@@ -30,6 +33,7 @@ export function createApiApp(): Express {
 
   // Mount REST API modules
   app.use('/api/auth', authRouter);
+  app.use('/api', signedMedicalImageStreamRouter);
   app.use('/api', clinicRouter);
   app.use('/api', operationsRouter);
   app.use('/api', specialtyRouter);

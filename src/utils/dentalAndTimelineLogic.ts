@@ -203,6 +203,54 @@ export function calculateDentalPlanMetrics(
   };
 }
 
+export interface DentalPlanInvoiceLineItem {
+  description: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+}
+
+export function formatDentalPlanInvoiceMarker(planId: number): string {
+  return `[DENTAL-PLAN-#${planId}]`;
+}
+
+export function extractDentalPlanIdFromInvoiceItemDescription(description: string): number | null {
+  const match = /^\[DENTAL-PLAN-#(\d+)\]/u.exec(description.trim());
+  if (!match) return null;
+  const parsed = Number(match[1]);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+export function buildDentalPlanInvoiceLineItems(
+  planId: number,
+  planTitle: string,
+  phases: ReadonlyArray<
+    Pick<
+      DentalPlanPhaseItem,
+      'phaseOrder' | 'toothNumber' | 'procedureCode' | 'procedureName' | 'estimatedFee'
+    >
+  >,
+): DentalPlanInvoiceLineItem[] {
+  const marker = formatDentalPlanInvoiceMarker(planId);
+  const cleanTitle = planTitle.trim() || 'خطة علاج أسنان';
+  const items: DentalPlanInvoiceLineItem[] = [];
+
+  for (const ph of phases) {
+    const fee = Number.isFinite(ph.estimatedFee) ? Math.round(ph.estimatedFee * 100) / 100 : 0;
+    if (fee <= 0) continue;
+    const toothLabel = ph.toothNumber?.trim() ? `FDI ${ph.toothNumber.trim()}` : 'FDI';
+    const procCode = ph.procedureCode?.trim() ? ` (${ph.procedureCode.trim()})` : '';
+    items.push({
+      description: `${marker} المرحلة ${ph.phaseOrder} [${toothLabel}]${procCode}: ${ph.procedureName.trim()} — ${cleanTitle}`,
+      quantity: 1,
+      unitPrice: fee,
+      lineTotal: fee,
+    });
+  }
+
+  return items;
+}
+
 export function buildIllustrativeOrthodonticRoadmap(
   targetTeeth: ReadonlyArray<string>,
   discrepancyMm = 1.4,

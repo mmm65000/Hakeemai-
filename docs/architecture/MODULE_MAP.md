@@ -16,13 +16,13 @@
    - Adding a 13th specialty requires only registering a new descriptor in `src/specialties/registry.ts` and running catalog sync (`ensureMultiSpecialtyCatalogSeed`).
 
 4. **Medical Imaging Center (`src/components/MedicalImagingCenterView.tsx`, `/api/imaging/*`)**
-   - Manages `imaging_studies`, immutable original `medical_images` (`is_original = true`), and `imaging_annotations` (ROI boxes, tooth markers, millimeter measurements).
+   - Manages `imaging_studies`, immutable original `medical_images` (`is_original = true`), `imaging_annotations` (ROI boxes, tooth markers, millimeter measurements), short-lived HMAC-SHA256 signed image streaming (`/api/imaging/stream/:token`), and anti-patient-mixing longitudinal study comparisons.
 
-5. **Advanced Dental AI & Smile Design (`src/components/DentalSmileStudio.tsx`, `/api/ai-engine/smile-design/*`)**
-   - Depends on `Medical Imaging Center` for original `SMILE_PHOTO` / `INTRAORAL_PHOTO` ingestion, `HAKEEM AI ENGINE` for planning & audit logging, and `ai_generated_images` for separate watermarked simulation storage (`AI GENERATED SIMULATION — NOT A CLINICAL RESULT`).
+5. **Advanced Dental AI & Smile Design (`src/components/DentalSmileStudio.tsx`, `src/components/DentalChartAndPlanner.tsx`, `/api/ai-engine/smile-design/*`)**
+   - Depends on `Medical Imaging Center` for original `SMILE_PHOTO` / `INTRAORAL_PHOTO` ingestion, `HAKEEM AI ENGINE` for planning & audit logging, 32-tooth FDI Odontogram charting, and `ai_generated_images` for separate watermarked simulation storage (`AI GENERATED SIMULATION — NOT A CLINICAL RESULT`).
 
-6. **Central HAKEEM AI Engine (`src/services/hakeemAiEngine.ts`, `src/utils/aiGovernanceLogic.ts`, `src/components/AiMedicalCenterView.tsx`)**
-   - Routes tasks across `GOOGLE_GEMINI` (`@google/genai`), `VISUAL_SIMULATION`, and gated `SPECIALIZED_MEDICAL` adapters.
+6. **Central HAKEEM AI Engine & Specialty Workbenches (`src/services/hakeemAiEngine.ts`, `src/utils/aiGovernanceLogic.ts`, `src/utils/specialtyClinicalCalculators.ts`, `src/components/AiMedicalCenterView.tsx`, `src/components/SpecialtyAiWorkbenchPanel.tsx`)**
+   - Routes tasks across `GOOGLE_GEMINI` (`@google/genai`), `VISUAL_SIMULATION`, deterministic specialty clinical calculators (Internal Medicine Rx/Lab safety, Cardiology ECG QTc/Echo LVEF, Dermatology ABCDE, Ophthalmology/Orthopedics metrics), and gated `SPECIALIZED_MEDICAL` adapters.
    - Enforces `ai_models` / `ai_model_versions` / `ai_model_validations` governance rules, records `ai_requests`, `ai_results`, `clinical_recommendations`, `clinical_evidence`, `ai_reviews`, `doctor_approvals`, and `ai_audit_logs`.
 
 7. **SaaS Platform Administration (`SuperAdminConsole` in `src/App.tsx`, `/api/super-admin/*`)**
@@ -32,5 +32,6 @@
 
 ## 2. Dependency Rules
 - **UI Components (`src/components/*`)** never import database drivers, `@google/genai`, or environment secrets; all communication flows strictly through authenticated `/api/*` endpoints.
-- **Pure Domain Rules (`src/utils/clinicalLogic.ts`, `src/utils/aiGovernanceLogic.ts`, `src/specialties/registry.ts`)** have zero Express or DOM dependencies and are covered by deterministic `node:test` suites.
+- **Pure Domain Rules (`src/utils/clinicalLogic.ts`, `src/utils/aiGovernanceLogic.ts`, `src/utils/dentalAndTimelineLogic.ts`, `src/utils/specialtyClinicalCalculators.ts`, `src/specialties/registry.ts`)** have zero Express or DOM dependencies and are covered by deterministic `node:test` suites.
 - **Specialty & AI Modules** reference `patients.id` and `tenants.id` via foreign keys and sync approved clinical encounters back into `medical_visits` and `medical_records`.
+

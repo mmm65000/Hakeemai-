@@ -40,6 +40,7 @@ interface HealthIntelligencePayload {
 
 interface PatientHealthTimelinePanelProps {
   language: AppLanguage;
+  initialPatientId?: number;
   onRequestPrint: (title: string, lines: string[]) => void;
   onNotify: (msg: string, type?: 'success' | 'error') => void;
 }
@@ -69,6 +70,7 @@ const CATEGORY_LABELS: Record<
 
 export function PatientHealthTimelinePanel({
   language,
+  initialPatientId,
   onRequestPrint,
   onNotify,
 }: PatientHealthTimelinePanelProps) {
@@ -109,10 +111,13 @@ export function PatientHealthTimelinePanel({
         );
         const list = patRes.patients ?? [];
         setPatients(list);
-        const fatma = list.find((p) => p.fullName.includes('فاطمة')) ?? list[0];
-        if (fatma) {
-          setSelectedPatientId(fatma.id);
-          await loadPatientTimeline(fatma.id);
+        const preferred =
+          (initialPatientId ? list.find((p) => p.id === initialPatientId) : undefined) ??
+          list.find((p) => p.fullName.includes('فاطمة')) ??
+          list[0];
+        if (preferred) {
+          setSelectedPatientId(preferred.id);
+          await loadPatientTimeline(preferred.id);
         } else {
           setLoading(false);
         }

@@ -4,7 +4,9 @@ import {
   ClipboardCheck,
   FilePlus2,
   FileText,
+  FlaskConical,
   Layers,
+  Mic,
   Printer,
   RefreshCw,
   Search,
@@ -984,6 +986,28 @@ export function MultiSpecialtyWorkspaceView({
                   {isAr ? 'استوديو AI Smile Design' : 'Open AI Smile Design'}
                 </button>
               )}
+              {onOpenAiCenter && canReadEmr && activeSpecialtyMeta.code !== 'DENTISTRY' && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAiCenter('specialty_workbench', activeSpecialtyMeta.code)}
+                  className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <FlaskConical className="w-3.5 h-3.5 text-[#4DB7BD]" />
+                  <span>
+                    {isAr ? 'الحاسبات التخصصية وفحص التعارضات' : 'Specialty Workbench & Rx Safety'}
+                  </span>
+                </button>
+              )}
+              {onOpenAiCenter && canReadEmr && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAiCenter('voice_scribe', activeSpecialtyMeta.code)}
+                  className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Mic className="w-3.5 h-3.5 text-[#4DB7BD]" />
+                  <span>{isAr ? 'الإملاء الصوتي السريري' : 'Voice Scribe'}</span>
+                </button>
+              )}
               {onOpenAiCenter && canReadEmr && (
                 <button
                   type="button"
@@ -1922,17 +1946,41 @@ export function MultiSpecialtyWorkspaceView({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Modular Feature Readiness for Selected Specialty */}
           <section className="lg:col-span-7 p-6 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
-            <div>
-              <h3 className="text-base font-bold text-[#173D5A] dark:text-white">
-                {isAr
-                  ? `خريطة الوحدات التخصصية — ${activeSpecialtyMeta.nameAr}`
-                  : `Specialty Module Architecture — ${activeSpecialtyMeta.nameEn}`}
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {isAr
-                  ? 'حالة التشغيل الفعلي لوحدات المرحلة الأولى والوحدات المرتبطة بمحرك الذكاء الطبي والتصوير في المراحل التالية.'
-                  : 'Operational status across Phase 1 modules and governed Phase 2–6 AI/Imaging capabilities.'}
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-[#173D5A] dark:text-white">
+                  {isAr
+                    ? `خريطة الوحدات التخصصية — ${activeSpecialtyMeta.nameAr}`
+                    : `Specialty Module Architecture — ${activeSpecialtyMeta.nameEn}`}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {isAr
+                    ? 'حالة التشغيل الفعلي لوحدات المرحلة الأولى والوحدات المرتبطة بمحرك الذكاء الطبي والتصوير في المراحل التالية.'
+                    : 'Operational status across Phase 1 modules and governed Phase 2–6 AI/Imaging capabilities.'}
+                </p>
+              </div>
+
+              {onOpenAiCenter && canReadEmr && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenAiCenter('specialty_workbench', activeSpecialtyMeta.code)}
+                    className="h-8 px-3 rounded-lg bg-[#173D5A] text-white text-xs font-semibold hover:bg-[#102B40] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <FlaskConical className="w-3.5 h-3.5" />
+                    <span>
+                      {isAr ? 'تشغيل الحاسبات السريرية للتخصص' : 'Launch Specialty Workbench'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenAiCenter('specialty_copilot', activeSpecialtyMeta.code)}
+                    className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                  >
+                    {isAr ? 'المساعد المفسر (Copilot)' : 'Specialty Copilot'}
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="divide-y divide-slate-100 dark:divide-slate-800">

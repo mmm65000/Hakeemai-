@@ -37,3 +37,8 @@
    - Original photos in `medical_images` (`is_original = true`) are **never** mutated or overwritten.
    - Simulations are saved separately in `ai_generated_images` with `source_image_id`, `model_used`, `model_version`, `parameters_json`, and permanent watermark:
      **`AI GENERATED SIMULATION — NOT A CLINICAL RESULT`**.
+4. **Protected Temporary Signed Medical Image URLs & Longitudinal Comparison Guard**:
+   - Short-lived (300s) HMAC-SHA256 signed image URLs (`POST /api/imaging/images/:id/signed-url` -> `GET /api/imaging/stream/:token`) bind `(tenantId, imageId, patientId, expiresAtMs)` and verify constant-time cryptographic signatures before streaming private image buffers (`Cache-Control: private, no-store`).
+   - Longitudinal study comparison (`GET /api/imaging/studies/:id/compare/:compareId`) strictly enforces `tenantId` and `patientId` identity so studies from two different patients can never be mixed.
+5. **Specialty Quantitative Workbenches & Prescription Safety Guardrails (`/api/ai-engine/specialty-workbench/analyze`)**:
+   - Combines deterministic specialty calculators (Internal Medicine Lab Flags + Drug–Allergy/Disease Contraindication Guardrail, Cardiology 12-Lead ECG QTc Bazett/Fridericia + Echo LVEF Delta, Dermatology ABCDE Lesion & Diameter Tracker, Ophthalmology IOP/Cup-to-Disc & Orthopedics Joint ROM Recovery) with optional PII-stripped Gemini assistive drafts queued for physician sign-off.

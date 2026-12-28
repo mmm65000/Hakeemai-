@@ -1273,43 +1273,6 @@ clinicRouter.get(
   },
 );
 
-clinicRouter.get(
-  '/doctors',
-  requireAnyPermission([
-    'dashboard:read',
-    'appointments:read',
-    'patients:read',
-    'emr:read',
-    'staff:read',
-  ]),
-  async (req: AuthRequest, res) => {
-    try {
-      const ctx = req.authContext!;
-      const tenantId = ctx.tenantId!;
-      const canSeeFinancialShare =
-        hasPermission(ctx.role, 'staff:read', ctx.permissions) ||
-        (hasPermission(ctx.role, 'finance:read', ctx.permissions) &&
-          hasPermission(ctx.role, 'reports:read', ctx.permissions));
-
-      const docs = await db
-        .select()
-        .from(doctors)
-        .where(and(eq(doctors.tenantId, tenantId), isNull(doctors.deletedAt)))
-        .orderBy(doctors.id);
-
-      res.json({
-        doctors: docs.map((d) => ({
-          ...d,
-          revenueSharePercent: canSeeFinancialShare ? d.revenueSharePercent : '0',
-        })),
-      });
-    } catch (error) {
-      console.error('GET /api/doctors failed:', error);
-      res.status(500).json({ error: 'تعذر تحميل قائمة الأطباء.' });
-    }
-  },
-);
-
 const doctorSchema = z.object({
   fullName: z.string().min(3),
   qualification: z.string().min(2),

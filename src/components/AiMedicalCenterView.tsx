@@ -6,6 +6,7 @@ import {
   Edit3,
   Eye,
   FileCheck2,
+  FlaskConical,
   Mic,
   RefreshCw,
   Send,
@@ -22,9 +23,11 @@ import { MedicalImagingCenterView } from './MedicalImagingCenterView';
 import { AiAssistantView } from './AiAssistantView';
 import { VoiceClinicalScribePanel } from './VoiceClinicalScribePanel';
 import { PatientHealthTimelinePanel } from './PatientHealthTimelinePanel';
+import { SpecialtyAiWorkbenchPanel } from './SpecialtyAiWorkbenchPanel';
 
 export type AiMedicalCenterTab =
   | 'specialty_copilot'
+  | 'specialty_workbench'
   | 'voice_scribe'
   | 'dental_smile'
   | 'imaging_center'
@@ -131,6 +134,8 @@ interface AiMedicalCenterViewProps {
   canUseAi: boolean;
   initialTab?: AiMedicalCenterTab;
   initialSpecialtyCode?: MedicalSpecialtyCode;
+  initialPatientId?: number;
+  initialDentalSubMode?: 'SMILE_STUDIO' | 'FDI_CHART_PLANNER';
   onRequestPrint: (
     title: string,
     lines: string[],
@@ -161,6 +166,8 @@ export function AiMedicalCenterView({
   canUseAi,
   initialTab,
   initialSpecialtyCode,
+  initialPatientId,
+  initialDentalSubMode,
   onRequestPrint,
   onNotify,
 }: AiMedicalCenterViewProps) {
@@ -193,7 +200,7 @@ export function AiMedicalCenterView({
   const [selectedSpecialty, setSelectedSpecialty] = useState<MedicalSpecialtyCode>(
     initialSpecialtyCode ?? 'CARDIOLOGY',
   );
-  const [selectedPatientId, setSelectedPatientId] = useState<number>(0);
+  const [selectedPatientId, setSelectedPatientId] = useState<number>(initialPatientId ?? 0);
   const [clinicalQuestion, setClinicalQuestion] = useState<string>(
     SPECIALTY_COPILOT_PROMPTS[initialSpecialtyCode ?? 'CARDIOLOGY'] ?? '',
   );
@@ -218,6 +225,12 @@ export function AiMedicalCenterView({
     }
   }, [initialSpecialtyCode]);
 
+  useEffect(() => {
+    if (initialPatientId) {
+      setSelectedPatientId(initialPatientId);
+    }
+  }, [initialPatientId]);
+
   const loadAiEngineOverview = async () => {
     setLoadingOverview(true);
     try {
@@ -235,7 +248,9 @@ export function AiMedicalCenterView({
       }
       if (patRes?.patients) {
         setPatients(patRes.patients);
-        if (patRes.patients[0] && selectedPatientId === 0) {
+        if (initialPatientId && patRes.patients.some((p: PatientBasicOption) => p.id === initialPatientId)) {
+          setSelectedPatientId(initialPatientId);
+        } else if (patRes.patients[0] && selectedPatientId === 0) {
           setSelectedPatientId(patRes.patients[0].id);
         }
       }
@@ -339,6 +354,13 @@ export function AiMedicalCenterView({
       labelAr: 'المساعدات السريرية (12 تخصصاً)',
       labelEn: '12-Specialty Copilots',
       icon: Stethoscope,
+      visible: canReadEmr,
+    },
+    {
+      id: 'specialty_workbench',
+      labelAr: 'أدوات الذكاء التخصصية وفحص التعارضات',
+      labelEn: 'Specialty Workbenches & Rx Safety',
+      icon: FlaskConical,
       visible: canReadEmr,
     },
     {
@@ -853,6 +875,19 @@ export function AiMedicalCenterView({
         </div>
       )}
 
+      {/* TAB 1A-2: SPECIALTY QUANTITATIVE WORKBENCHES & RX SAFETY GUARDRAIL */}
+      {activeTab === 'specialty_workbench' && canReadEmr && (
+        <SpecialtyAiWorkbenchPanel
+          language={language}
+          canUseAi={canUseAi}
+          initialPatientId={initialPatientId}
+          initialSpecialtyCode={initialSpecialtyCode}
+          onRequestPrint={(title, lines) => onRequestPrint(title, lines)}
+          onNotify={onNotify}
+          onDataChanged={() => void loadAiEngineOverview()}
+        />
+      )}
+
       {/* TAB 1B: HAKEEM VOICE CLINICAL SCRIBE */}
       {activeTab === 'voice_scribe' && canReadEmr && (
         <VoiceClinicalScribePanel
@@ -860,6 +895,7 @@ export function AiMedicalCenterView({
           canWriteEmr={canWriteEmr}
           canUseAi={canUseAi}
           initialSpecialtyCode={initialSpecialtyCode}
+          initialPatientId={initialPatientId}
           onNotify={onNotify}
           onDataChanged={() => void loadAiEngineOverview()}
         />
@@ -870,6 +906,8 @@ export function AiMedicalCenterView({
         <DentalSmileStudio
           language={language}
           canWriteEmr={canWriteEmr}
+          initialPatientId={initialPatientId}
+          initialSubMode={initialDentalSubMode}
           onRequestPrint={onRequestPrint}
           onNotify={onNotify}
           onDataChanged={() => void loadAiEngineOverview()}
@@ -883,6 +921,7 @@ export function AiMedicalCenterView({
           canWriteEmr={canWriteEmr}
           canUseAi={canUseAi}
           initialSpecialtyFilter={initialSpecialtyCode}
+          initialPatientId={initialPatientId}
           onRequestPrint={onRequestPrint}
           onNotify={onNotify}
         />
@@ -892,6 +931,7 @@ export function AiMedicalCenterView({
       {activeTab === 'health_timeline' && canReadEmr && (
         <PatientHealthTimelinePanel
           language={language}
+          initialPatientId={initialPatientId}
           onRequestPrint={(title, lines) => onRequestPrint(title, lines)}
           onNotify={onNotify}
         />
