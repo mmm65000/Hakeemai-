@@ -1,6 +1,6 @@
 # HAKEEM AI 2.0 — PostgreSQL Database Schema Catalog (`DATABASE_SCHEMA.md`)
 
-Source of truth: `src/db/schema.ts` (managed via Drizzle ORM & Cloud SQL PostgreSQL `europe-west1`). Total tables: **58** (39 Core + 19 Multi-Specialty, Medical Imaging, Dental Smile Simulation & Hybrid AI Governance).
+Source of truth: `src/db/schema.ts` (managed via Drizzle ORM & Cloud SQL PostgreSQL `europe-west1`). Total tables: **62** (39 Core + 23 Multi-Specialty, Medical Imaging, Dental FDI Charting & Treatment Planner, Informed Consents, Voice Clinical Scribe & Hybrid AI Governance).
 
 ---
 
@@ -75,3 +75,17 @@ Source of truth: `src/db/schema.ts` (managed via Drizzle ORM & Cloud SQL Postgre
 56. `payments` — Atomic payment receipts protected by `UNIQUE(tenant_id, idempotency_key)`.
 57. `expenses` — Clinic operational expenses.
 58. `doctor_commissions`, `notifications`, `audit_logs` — Physician revenue share ledger, in-app alert center, and security audit trail.
+
+## Domain 8: Advanced Dental FDI Charting, Informed Consents & Voice Clinical Scribe (4 Tables)
+59. `patient_consents` — Documented patient informed consents for dental plans, clinical procedures, and non-clinical AI visual simulations (`tenant_id`, `patient_id`, `consent_type`, `granted_by_name`, `granted_at`).
+60. `dental_tooth_conditions` — Interactive 32-tooth FDI Odontogram clinical state (`UNIQUE(tenant_id, patient_id, tooth_number)`, `condition_code`, `surfaces_json`, `periodontal_pocket_mm`, `mobility_grade`, `shade_code`).
+61. `dental_treatment_plans` — Phased restorative/cosmetic dental treatment plans (`phases_json`, `orthodontic_stages_json`, `total_estimated_cost`, linked `consent_id`, physician approval status, and mandatory clinical disclaimer).
+62. `voice_clinical_dictations` — `HAKEEM Voice Clinical Scribe` audio/text dictation transcripts and structured SOAP JSON drafts (`DRAFT_AI_SCRIBE` -> `APPROVED_TO_EMR` linked to `approved_examination_id`).
+
+
+## Domain 8: Advanced Dental FDI Charting, Informed Consents & Voice Clinical Scribe (4 Tables)
+59. `patient_consents` — Documented patient informed consents for dental plans, clinical procedures, and non-clinical AI visual simulations (`tenant_id`, `patient_id`, `consent_type`, `granted_by_name`, `granted_at`).
+60. `dental_tooth_conditions` — Interactive 32-tooth FDI Odontogram clinical state (`UNIQUE(tenant_id, patient_id, tooth_number)`, `condition_code`, `surfaces_json`, `periodontal_pocket_mm`, `mobility_grade`, `shade_code`).
+61. `dental_treatment_plans` — Phased restorative/cosmetic dental treatment plans (`phases_json`, `orthodontic_stages_json`, `total_estimated_cost`, linked `consent_id`, physician approval status, and mandatory clinical disclaimer).
+62. `voice_clinical_dictations` — `HAKEEM Voice Clinical Scribe` audio/text dictation transcripts and structured SOAP JSON drafts (`DRAFT_AI_SCRIBE` -> `APPROVED_TO_EMR` linked to `approved_examination_id`).
+

@@ -1444,3 +1444,167 @@ export const aiAuditLogs = pgTable(
   (t) => [index('idx_ai_audit_logs_tenant').on(t.tenantId, t.createdAt)],
 );
 
+// 59. Patient Consents (Documented Clinical, Imaging & Non-Clinical AI Simulation Informed Consents)
+export const patientConsents = pgTable(
+  'patient_consents',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    patientId: integer('patient_id')
+      .notNull()
+      .references(() => patients.id, { onDelete: 'cascade' }),
+    consentType: text('consent_type').notNull(), // AI_SMILE_SIMULATION, DENTAL_TREATMENT_PLAN, MEDICAL_IMAGING_AI, CLINICAL_PROCEDURE
+    consentTitle: text('consent_title').notNull(),
+    consentStatement: text('consent_statement').notNull(),
+    grantedByName: text('granted_by_name').notNull(),
+    isGranted: boolean('is_granted').notNull().default(true),
+    recordedByUserId: integer('recorded_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    notes: text('notes'),
+    grantedAt: timestamp('granted_at').notNull().defaultNow(),
+    revokedAt: timestamp('revoked_at'),
+  },
+  (t) => [
+    index('idx_patient_consents_patient').on(t.tenantId, t.patientId, t.consentType),
+  ],
+);
+
+// 60. Dental Tooth Conditions (Interactive 32-Tooth FDI Odontogram Per-Tooth Clinical Status)
+export const dentalToothConditions = pgTable(
+  'dental_tooth_conditions',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    patientId: integer('patient_id')
+      .notNull()
+      .references(() => patients.id, { onDelete: 'cascade' }),
+    toothNumber: text('tooth_number').notNull(), // FDI Permanent '11'..'18', '21'..'28', '31'..'38', '41'..'48'
+    conditionCode: text('condition_code').notNull().default('SOUND'), // SOUND, CARIES, FILLED, CROWN_VENEER, ENDODONTIC_RCT, IMPLANT, MISSING, EXTRACTION_PLANNED, ORTHODONTIC_TARGET
+    surfacesJson: jsonb('surfaces_json').$type<string[]>().notNull().default([]), // ['M','O','D','B','L']
+    periodontalPocketMm: numeric('periodontal_pocket_mm', { precision: 4, scale: 1 }),
+    mobilityGrade: integer('mobility_grade').notNull().default(0), // 0..3
+    shadeCode: text('shade_code'),
+    clinicalNotes: text('clinical_notes'),
+    updatedByDoctorId: integer('updated_by_doctor_id').references(() => doctors.id, { onDelete: 'set null' }),
+    updatedByUserId: integer('updated_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('uniq_dental_tooth_patient').on(t.tenantId, t.patientId, t.toothNumber),
+    index('idx_dental_teeth_patient').on(t.tenantId, t.patientId),
+  ],
+);
+
+export interface DentalPlanPhaseItem {
+  phaseOrder: number;
+  phaseTitle: string;
+  toothNumber: string;
+  procedureCode: string;
+  procedureName: string;
+  estimatedFee: number;
+  status: 'PLANNED' | 'IN_PROGRESS' | 'COMPLETED';
+  notes?: string;
+}
+
+export interface OrthodonticStagePreviewItem {
+  stageNumber: number;
+  stageTitleAr: string;
+  stageTitleEn: string;
+  durationWeeks: number;
+  targetTeeth: string[];
+  expectedVisualMilestoneAr: string;
+  expectedVisualMilestoneEn: string;
+}
+
+// 61. Dental Treatment Plans (Phased Restorative, Cosmetic & Illustrative Orthodontic Roadmap)
+export const dentalTreatmentPlans = pgTable(
+  'dental_treatment_plans',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    patientId: integer('patient_id')
+      .notNull()
+      .references(() => patients.id, { onDelete: 'cascade' }),
+    doctorId: integer('doctor_id')
+      .notNull()
+      .references(() => doctors.id, { onDelete: 'restrict' }),
+    consentId: integer('consent_id').references(() => patientConsents.id, { onDelete: 'set null' }),
+    planTitle: text('plan_title').notNull(),
+    clinicalDiagnosis: text('clinical_diagnosis').notNull(),
+    phasesJson: jsonb('phases_json').$type<DentalPlanPhaseItem[]>().notNull().default([]),
+    orthodonticStagesJson: jsonb('orthodontic_stages_json')
+      .$type<OrthodonticStagePreviewItem[]>()
+      .notNull()
+      .default([]),
+    totalEstimatedCost: numeric('total_estimated_cost', { precision: 12, scale: 2 })
+      .notNull()
+      .default('0'),
+    currency: text('currency').notNull().default('EGP'),
+    status: text('status').notNull().default('DRAFT'), // DRAFT, DOCTOR_APPROVED, IN_PROGRESS, COMPLETED
+    clinicalDisclaimer: text('clinical_disclaimer')
+      .notNull()
+      .default(
+        'خطة علاجية مبدئية قابلة للتعديل وفق الاستجابة البيولوجية والفحوصات الإشعاعية؛ مراحل الاصطفاف التقويمي المعروضة توضيحية وليست محاكاة ميكانيكية حيوية مضمونة.',
+      ),
+    approvedAt: timestamp('approved_at'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_dental_plans_patient').on(t.tenantId, t.patientId),
+    index('idx_dental_plans_status').on(t.tenantId, t.status),
+  ],
+);
+
+export interface VoiceStructuredSoapDraft {
+  chiefComplaint: string;
+  presentIllness: string;
+  clinicalExamination: string;
+  preliminaryAssessment: string;
+  diagnosisSuggestion: string;
+  treatmentPlanDraft: string;
+  followUpInstructions: string;
+  missingClinicalDetails: string[];
+}
+
+// 62. Voice Clinical Dictations (HAKEEM Voice Clinical Scribe — Draft SOAP Requiring Physician Sign-Off)
+export const voiceClinicalDictations = pgTable(
+  'voice_clinical_dictations',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    patientId: integer('patient_id')
+      .notNull()
+      .references(() => patients.id, { onDelete: 'cascade' }),
+    doctorId: integer('doctor_id').references(() => doctors.id, { onDelete: 'set null' }),
+    createdByUserId: integer('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    specialtyCode: text('specialty_code').notNull().default('INTERNAL_MEDICINE'),
+    inputMode: text('input_mode').notNull().default('TEXT_DICTATION'), // AUDIO_RECORDING, TEXT_DICTATION, MULTIMODAL_AUDIO_TEXT
+    rawTranscriptText: text('raw_transcript_text').notNull(),
+    structuredSoapJson: jsonb('structured_soap_json')
+      .$type<VoiceStructuredSoapDraft>()
+      .notNull(),
+    confidenceScore: numeric('confidence_score', { precision: 4, scale: 2 }).notNull().default('0.82'),
+    modelUsed: text('model_used').notNull().default('gemini-helium'),
+    reviewStatus: text('review_status').notNull().default('DRAFT_AI_SCRIBE'), // DRAFT_AI_SCRIBE, APPROVED_TO_EMR, REJECTED
+    approvedExaminationId: integer('approved_examination_id').references(
+      () => specialtyExaminations.id,
+      { onDelete: 'set null' },
+    ),
+    approvedAt: timestamp('approved_at'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_voice_dictations_tenant').on(t.tenantId, t.createdAt),
+    index('idx_voice_dictations_patient').on(t.tenantId, t.patientId),
+  ],
+);
+
+

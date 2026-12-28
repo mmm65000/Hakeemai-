@@ -11,12 +11,15 @@ import {
   clinicalEvidence,
   clinicalRecommendations,
   clinicSpecialties,
+  dentalToothConditions,
+  dentalTreatmentPlans,
   doctorApprovals,
   doctors,
   imagingAnnotations,
   imagingStudies,
   medicalImages,
   medicalSpecialties,
+  patientConsents,
   patients,
   specialties,
   specialtyExaminations,
@@ -25,6 +28,7 @@ import {
   tenants,
   users,
 } from './schema.ts';
+import { buildIllustrativeOrthodonticRoadmap } from '../utils/dentalAndTimelineLogic.ts';
 import {
   buildSpecialtyStructuredReportLines,
   MEDICAL_SPECIALTY_REGISTRY,
@@ -176,6 +180,7 @@ async function runCatalogSeed(): Promise<void> {
     ]);
     await seedDemoSpecialtyExaminations(demoTenant.id);
     await seedDemoImagingAndAiGovernanceData(demoTenant.id);
+    await seedDemoDentalChartAndPlanData(demoTenant.id);
   }
 
   const [secondDemoTenant] = await db
@@ -219,6 +224,23 @@ async function initClinicSpecialtiesCore(
     .orderBy(medicalSpecialties.sortOrder);
 
   if (existingClinicSpecs.length >= allMedSpecs.length) {
+    if (
+      initialEnabledCodes &&
+      initialEnabledCodes.length > 1 &&
+      existingClinicSpecs.filter((c) => c.isEnabled).length <= 1
+    ) {
+      const targetCodes = new Set(initialEnabledCodes);
+      for (const medSpec of allMedSpecs) {
+        if (!targetCodes.has(medSpec.code)) continue;
+        const row = existingClinicSpecs.find((c) => c.medicalSpecialtyId === medSpec.id);
+        if (row && !row.isEnabled) {
+          await db
+            .update(clinicSpecialties)
+            .set({ isEnabled: true, updatedAt: new Date() })
+            .where(eq(clinicSpecialties.id, row.id));
+        }
+      }
+    }
     return;
   }
 
@@ -1024,4 +1046,190 @@ async function seedDemoImagingAndAiGovernanceData(demoTenantId: number): Promise
     });
   }
 }
+
+async function seedDemoDentalChartAndPlanData(demoTenantId: number): Promise<void> {
+  const existingTeeth = await db
+    .select({ id: dentalToothConditions.id })
+    .from(dentalToothConditions)
+    .where(eq(dentalToothConditions.tenantId, demoTenantId))
+    .limit(1);
+
+  if (existingTeeth.length > 0) return;
+
+  const demoPatients = await db
+    .select()
+    .from(patients)
+    .where(eq(patients.tenantId, demoTenantId));
+  const demoDoctors = await db
+    .select()
+    .from(doctors)
+    .where(eq(doctors.tenantId, demoTenantId));
+  const [ownerUser] = await db
+    .select()
+    .from(users)
+    .where(eq(users.tenantId, demoTenantId))
+    .limit(1);
+
+  if (demoPatients.length === 0 || demoDoctors.length === 0) return;
+
+  const smilePatient =
+    demoPatients.find((p) => p.fullName.includes('فاطمة')) ??
+    demoPatients[1] ??
+    demoPatients[0];
+  const dentistDoc =
+    demoDoctors.find((d) => d.qualification.includes('أسنان')) ?? demoDoctors[0];
+
+  // 1. Seed Informed Patient Consent for Aesthetic Smile & Dental Treatment Plan
+  const [demoConsent] = await db
+    .insert(patientConsents)
+    .values({
+      tenantId: demoTenantId,
+      patientId: smilePatient.id,
+      consentType: 'DENTAL_TREATMENT_PLAN',
+      consentTitle: 'إقرار موافقة مستنيرة لخطة تجميل وترميم الأسنان والمحاكاة البصرية [DEMO]',
+      consentStatement:
+        'أقر بالاطلاع على مراحل خطة العلاج السني والتكلفة التقديرية، وأدرك أن صور محاكاة الابتسامة وخارطة مراحل التقويم هي وسائل توضيحية غير سريرية وليست ضماناً لنتيجة مطابقة.',
+      grantedByName: smilePatient.fullName,
+      isGranted: true,
+      recordedByUserId: ownerUser?.id ?? null,
+      notes: 'موافقة موثقة إلكترونياً قبل بدء المرحلة التمهيدية [سجل تجريبي DEMO].',
+    })
+    .returning();
+
+  // 2. Seed Per-Tooth FDI Conditions matching Fatma's OPG & Smile clinical exam
+  await db
+    .insert(dentalToothConditions)
+    .values([
+      {
+        tenantId: demoTenantId,
+        patientId: smilePatient.id,
+        toothNumber: '11',
+        conditionCode: 'ORTHODONTIC_TARGET',
+        surfacesJson: ['M', 'B'],
+        periodontalPocketMm: '2.0',
+        mobilityGrade: 0,
+        shadeCode: 'A3',
+        clinicalNotes: 'فراغ وسطي (Midline Diastema 1.2mm) مرشح لإغلاق محافظ بقشرة خزفية أو رصف تقويمي.',
+        updatedByDoctorId: dentistDoc.id,
+        updatedByUserId: ownerUser?.id ?? null,
+      },
+      {
+        tenantId: demoTenantId,
+        patientId: smilePatient.id,
+        toothNumber: '21',
+        conditionCode: 'ORTHODONTIC_TARGET',
+        surfacesJson: ['M', 'B'],
+        periodontalPocketMm: '2.0',
+        mobilityGrade: 0,
+        shadeCode: 'A3',
+        clinicalNotes: 'فراغ وسطي مقابل للسن 11 مع حافة قاطعة سليمة.',
+        updatedByDoctorId: dentistDoc.id,
+        updatedByUserId: ownerUser?.id ?? null,
+      },
+      {
+        tenantId: demoTenantId,
+        patientId: smilePatient.id,
+        toothNumber: '12',
+        conditionCode: 'CROWN_VENEER',
+        surfacesJson: ['B'],
+        periodontalPocketMm: '1.5',
+        mobilityGrade: 0,
+        shadeCode: 'BL2',
+        clinicalNotes: 'مشمول بقوس تصميم الابتسامة المحافظ (13–23).',
+        updatedByDoctorId: dentistDoc.id,
+        updatedByUserId: ownerUser?.id ?? null,
+      },
+      {
+        tenantId: demoTenantId,
+        patientId: smilePatient.id,
+        toothNumber: '22',
+        conditionCode: 'CROWN_VENEER',
+        surfacesJson: ['B'],
+        periodontalPocketMm: '1.5',
+        mobilityGrade: 0,
+        shadeCode: 'BL2',
+        clinicalNotes: 'مشمول بقوس تصميم الابتسامة المحافظ (13–23).',
+        updatedByDoctorId: dentistDoc.id,
+        updatedByUserId: ownerUser?.id ?? null,
+      },
+      {
+        tenantId: demoTenantId,
+        patientId: smilePatient.id,
+        toothNumber: '16',
+        conditionCode: 'FILLED',
+        surfacesJson: ['M', 'O'],
+        periodontalPocketMm: '2.5',
+        mobilityGrade: 0,
+        shadeCode: 'A3',
+        clinicalNotes: 'حشوة كومبوزيت قديمة مستقرة مطابقة لأشعة البانوراما OPG.',
+        updatedByDoctorId: dentistDoc.id,
+        updatedByUserId: ownerUser?.id ?? null,
+      },
+      {
+        tenantId: demoTenantId,
+        patientId: smilePatient.id,
+        toothNumber: '36',
+        conditionCode: 'CARIES',
+        surfacesJson: ['O'],
+        periodontalPocketMm: '2.5',
+        mobilityGrade: 0,
+        clinicalNotes: 'تسوس مينا سطحي بالإطباق يحتاج ترميماً محافظاً قبل الإجراءات التجميلية.',
+        updatedByDoctorId: dentistDoc.id,
+        updatedByUserId: ownerUser?.id ?? null,
+      },
+    ])
+    .onConflictDoNothing();
+
+  // 3. Seed Phased Dental Treatment Plan with Illustrative Orthodontic Roadmap
+  const roadmap = buildIllustrativeOrthodonticRoadmap(['13', '12', '11', '21', '22', '23'], 1.2);
+
+  await db.insert(dentalTreatmentPlans).values({
+    tenantId: demoTenantId,
+    patientId: smilePatient.id,
+    doctorId: dentistDoc.id,
+    consentId: demoConsent.id,
+    planTitle: 'خطة تجميل وترميم القوس الأمامي العلوي (13–23) مع إغلاق الفراغ الوسطي [DEMO]',
+    clinicalDiagnosis:
+      'فراغ وسطي أمامي 1.2 مم (11–21) وتلون مكتسب بالميناء A3 مع تسوس إطباقي بسيط بالرحى السفلية 36.',
+    phasesJson: [
+      {
+        phaseOrder: 1,
+        phaseTitle: 'المرحلة الوقائية والترميمية التمهيدية',
+        toothNumber: '36',
+        procedureCode: 'D2391',
+        procedureName: 'إزالة تسوس سطحي وحشوة كومبوزيت ضوئية للسن 36 + تنظيف وتلميع اللثة',
+        estimatedFee: 1450,
+        status: 'COMPLETED',
+        notes: 'تم الإنجاز بنجاح واستقرار اللثة.',
+      },
+      {
+        phaseOrder: 2,
+        phaseTitle: 'التبييض التمهيدي وتوحيد لون الأساس',
+        toothNumber: '15-25',
+        procedureCode: 'D9972',
+        procedureName: 'جلسة تبييض احترافي بالعيادة لرفع الدرجة اللونية من A3 إلى A1',
+        estimatedFee: 2800,
+        status: 'IN_PROGRESS',
+        notes: 'تهيئة اللون الأساسي لتقليل سماكة التحضير الخزفي.',
+      },
+      {
+        phaseOrder: 3,
+        phaseTitle: 'القشور الخزفية المحافظة وإغلاق الفراغ الوسطي (13–23)',
+        toothNumber: '13-23',
+        procedureCode: 'D2962',
+        procedureName: 'تركيب 6 قشور خزفية عالية الشفافية (E-max Veneers Shade BL2)',
+        estimatedFee: 18000,
+        status: 'PLANNED',
+        notes: 'بعد تجربة نموذج Mock-up السريري واعتماد المريضة.',
+      },
+    ],
+    orthodonticStagesJson: roadmap.stages,
+    totalEstimatedCost: '22250.00',
+    currency: 'EGP',
+    status: 'DOCTOR_APPROVED',
+    clinicalDisclaimer: roadmap.disclaimerAr,
+    approvedAt: new Date(),
+  });
+}
+
 

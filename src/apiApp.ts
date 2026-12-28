@@ -4,6 +4,7 @@ import { clinicRouter } from './routes/clinicRoutes.ts';
 import { operationsRouter } from './routes/operationsRoutes.ts';
 import { specialtyRouter } from './routes/specialtyRoutes.ts';
 import { imagingAndAiRouter } from './routes/imagingAndAiRoutes.ts';
+import { advancedClinicalRouter } from './routes/advancedClinicalRoutes.ts';
 
 export function createApiApp(): Express {
   const app = express();
@@ -33,6 +34,7 @@ export function createApiApp(): Express {
   app.use('/api', operationsRouter);
   app.use('/api', specialtyRouter);
   app.use('/api', imagingAndAiRouter);
+  app.use('/api', advancedClinicalRouter);
 
   // API 404 fallback
   app.use('/api/*', (_req, res) => {

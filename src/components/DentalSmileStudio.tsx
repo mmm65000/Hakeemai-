@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../lib/firebase';
 import type { AppLanguage } from '../types/hakeem';
+import { DentalChartAndPlanner } from './DentalChartAndPlanner';
+import { DentalChartAndPlanner } from './DentalChartAndPlanner';
 
 export const MANDATORY_WATERMARK_TEXT =
   'AI GENERATED SIMULATION — NOT A CLINICAL RESULT';
@@ -322,6 +324,12 @@ export function DentalSmileStudio({
   const [doctorNotes, setDoctorNotes] = useState<string>('');
   const [savingVariation, setSavingVariation] = useState<boolean>(false);
   const [approvingSimId, setApprovingSimId] = useState<number | null>(null);
+  const [dentalSubMode, setDentalSubMode] = useState<'SMILE_STUDIO' | 'FDI_CHART_PLANNER'>(
+    'SMILE_STUDIO',
+  );
+  const [dentalSubMode, setDentalSubMode] = useState<'SMILE_STUDIO' | 'FDI_CHART_PLANNER'>(
+    'SMILE_STUDIO',
+  );
 
   const loadDentalWorkspace = async (preservePatientId?: number, preserveImageId?: number) => {
     setLoading(true);
@@ -734,21 +742,69 @@ export function DentalSmileStudio({
 
   return (
     <div className="space-y-6">
-      {/* Mandatory Clinical Safety & Watermark Governance Notice */}
-      <div className="p-4 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 flex items-start gap-3">
-        <ShieldAlert className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
-        <div className="text-xs leading-relaxed text-amber-900 dark:text-amber-200">
-          <strong className="font-semibold">
-            {isAr ? 'ضوابط السلامة السريرية لـ AI Smile Design:' : 'AI Smile Design Clinical Governance:'}
-          </strong>{' '}
+      {/* Sub-Workspace Mode Switcher: AI Smile Design Studio vs 32-Tooth FDI Chart & Treatment Planner */}
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-950 rounded-lg text-xs">
+          <button
+            type="button"
+            onClick={() => setDentalSubMode('SMILE_STUDIO')}
+            className={`px-3.5 py-2 rounded-md font-semibold transition-colors whitespace-nowrap ${
+              dentalSubMode === 'SMILE_STUDIO'
+                ? 'bg-[#173D5A] text-white dark:bg-[#4DB7BD] dark:text-slate-950'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            {isAr
+              ? 'استوديو محاكاة الابتسامة (AI Smile Design Before/After)'
+              : 'AI Smile Design Studio (Before/After)'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setDentalSubMode('FDI_CHART_PLANNER')}
+            className={`px-3.5 py-2 rounded-md font-semibold transition-colors whitespace-nowrap ${
+              dentalSubMode === 'FDI_CHART_PLANNER'
+                ? 'bg-[#173D5A] text-white dark:bg-[#4DB7BD] dark:text-slate-950'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            {isAr
+              ? 'مخطط الأسنان التفاعلي وخطط العلاج (FDI 32 & Planner)'
+              : '32-Tooth FDI Chart & Treatment Planner'}
+          </button>
+        </div>
+
+        <div className="text-xs text-slate-500 dark:text-slate-400">
           {isAr
-            ? `تُحفظ الصور الأصلية للمريض في جدول مستقل محمي دون أي تعديل، وتُوسم جميع التصميمات المولدة تلقائياً بالعلامة المائية الإلزامية (${MANDATORY_WATERMARK_TEXT}) مع اشتراط موافقة المريض واعتماد الطبيب قبل عرضها كتصور مبدئي.`
-            : `Original clinical photos are never altered. Every simulated image is stored separately with mandatory watermark (${MANDATORY_WATERMARK_TEXT}) and requires patient consent.`}
+            ? 'وحدة طب وتجميل الأسنان المتكاملة — HAKEEM Dental AI'
+            : 'HAKEEM Integrated Dental AI Suite'}
         </div>
       </div>
 
-      {/* Main 12-Column Studio Split */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      {dentalSubMode === 'FDI_CHART_PLANNER' ? (
+        <DentalChartAndPlanner
+          language={language}
+          canWriteEmr={canWriteEmr}
+          initialPatientId={selectedPatientId || undefined}
+          onRequestPrint={(title, lines) => onRequestPrint(title, lines)}
+          onNotify={onNotify}
+        />
+      ) : (
+        <>
+          {/* Mandatory Clinical Safety & Watermark Governance Notice */}
+          <div className="p-4 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 flex items-start gap-3">
+            <ShieldAlert className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="text-xs leading-relaxed text-amber-900 dark:text-amber-200">
+              <strong className="font-semibold">
+                {isAr ? 'ضوابط السلامة السريرية لـ AI Smile Design:' : 'AI Smile Design Clinical Governance:'}
+              </strong>{' '}
+              {isAr
+                ? `تُحفظ الصور الأصلية للمريض في جدول مستقل محمي دون أي تعديل، وتُوسم جميع التصميمات المولدة تلقائياً بالعلامة المائية الإلزامية (${MANDATORY_WATERMARK_TEXT}) مع اشتراط موافقة المريض واعتماد الطبيب قبل عرضها كتصور مبدئي.`
+                : `Original clinical photos are never altered. Every simulated image is stored separately with mandatory watermark (${MANDATORY_WATERMARK_TEXT}) and requires patient consent.`}
+            </div>
+          </div>
+
+          {/* Main 12-Column Studio Split */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left Column (5 cols): Patient Photo Source, Procedure, FDI Teeth & Parameters */}
         <section className="xl:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-5">
           <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -1512,6 +1568,8 @@ export function DentalSmileStudio({
           </div>
         )}
       </section>
+        </>
+      )}
     </div>
   );
 }

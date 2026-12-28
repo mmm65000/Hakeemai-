@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Activity,
   Bot,
   CheckCircle2,
   Edit3,
   Eye,
   FileCheck2,
+  Mic,
   RefreshCw,
   Send,
   ShieldCheck,
@@ -18,11 +20,15 @@ import { MEDICAL_SPECIALTY_REGISTRY } from '../specialties/registry';
 import { DentalSmileStudio, type PrintableImageBlock } from './DentalSmileStudio';
 import { MedicalImagingCenterView } from './MedicalImagingCenterView';
 import { AiAssistantView } from './AiAssistantView';
+import { VoiceClinicalScribePanel } from './VoiceClinicalScribePanel';
+import { PatientHealthTimelinePanel } from './PatientHealthTimelinePanel';
 
 export type AiMedicalCenterTab =
   | 'specialty_copilot'
+  | 'voice_scribe'
   | 'dental_smile'
   | 'imaging_center'
+  | 'health_timeline'
   | 'governance_audit'
   | 'operational_assistant';
 
@@ -168,6 +174,18 @@ export function AiMedicalCenterView({
 
   const [activeTab, setActiveTab] = useState<AiMedicalCenterTab>(defaultTab);
   const [overview, setOverview] = useState<AiOverviewResponse | null>(null);
+  const [executiveBriefing, setExecutiveBriefing] = useState<{
+    date: string;
+    metrics: {
+      todayAppointments: number | null;
+      unconfirmedBookings: number | null;
+      openInvoicesCount: number | null;
+      openInvoicesRemainingAmount: number | null;
+      lowStockMedicationsCount: number | null;
+      pendingPhysicianAiReviews: number | null;
+      enabledSpecialtiesCount: number;
+    };
+  } | null>(null);
   const [patients, setPatients] = useState<PatientBasicOption[]>([]);
   const [loadingOverview, setLoadingOverview] = useState<boolean>(true);
 
@@ -203,12 +221,18 @@ export function AiMedicalCenterView({
   const loadAiEngineOverview = async () => {
     setLoadingOverview(true);
     try {
-      const reqs: Promise<any>[] = [apiFetch<AiOverviewResponse>('/api/ai-engine/overview')];
+      const reqs: Promise<any>[] = [
+        apiFetch<AiOverviewResponse>('/api/ai-engine/overview'),
+        apiFetch('/api/executive-briefing').catch(() => null),
+      ];
       if (canReadEmr) {
         reqs.push(apiFetch<{ patients: PatientBasicOption[] }>('/api/patients?pageSize=60'));
       }
-      const [ovRes, patRes] = await Promise.all(reqs);
+      const [ovRes, briefRes, patRes] = await Promise.all(reqs);
       setOverview(ovRes);
+      if (briefRes) {
+        setExecutiveBriefing(briefRes);
+      }
       if (patRes?.patients) {
         setPatients(patRes.patients);
         if (patRes.patients[0] && selectedPatientId === 0) {
@@ -312,15 +336,22 @@ export function AiMedicalCenterView({
   }> = [
     {
       id: 'specialty_copilot',
-      labelAr: 'المساعدات السريرية للتخصصات (12)',
-      labelEn: '12-Specialty Clinical Copilots',
+      labelAr: 'المساعدات السريرية (12 تخصصاً)',
+      labelEn: '12-Specialty Copilots',
       icon: Stethoscope,
       visible: canReadEmr,
     },
     {
+      id: 'voice_scribe',
+      labelAr: 'المساعد الصوتي السريري (Voice Scribe)',
+      labelEn: 'Voice Clinical Scribe',
+      icon: Mic,
+      visible: canReadEmr,
+    },
+    {
       id: 'dental_smile',
-      labelAr: 'ذكاء طب الأسنان وتصميم الابتسامة',
-      labelEn: 'Dental AI & Smile Design',
+      labelAr: 'ذكاء طب الأسنان ومخطط FDI',
+      labelEn: 'Dental AI & FDI Chart',
       icon: Smile,
       visible: canReadEmr,
     },
@@ -332,16 +363,23 @@ export function AiMedicalCenterView({
       visible: canReadEmr,
     },
     {
+      id: 'health_timeline',
+      labelAr: 'الخط الزمني الذكي للمريض',
+      labelEn: 'Patient Health Intelligence',
+      icon: Activity,
+      visible: canReadEmr,
+    },
+    {
       id: 'governance_audit',
       labelAr: 'حوكمة النماذج وسجل التدقيق',
-      labelEn: 'Model Governance & Audit',
+      labelEn: 'Governance & Audit',
       icon: ShieldCheck,
       visible: true,
     },
     {
       id: 'operational_assistant',
       labelAr: 'المساعد الإداري والتشغيلي',
-      labelEn: 'Operational & Financial AI',
+      labelEn: 'Operational AI',
       icon: Bot,
       visible: canUseAi,
     },
@@ -413,11 +451,70 @@ export function AiMedicalCenterView({
           </div>
         )}
 
+        {/* Executive Morning Clinic Briefing Line (Clean Unboxed Metadata) */}
+        {executiveBriefing && (
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <strong className="text-[#173D5A] dark:text-white">
+              {isAr ? 'الموجز التنفيذي اليومي للعيادة:' : 'Daily Clinic Executive Briefing:'}
+            </strong>
+            <span>
+              {isAr ? 'التخصصات المفعلة:' : 'Active Specialties:'}{' '}
+              <strong className="font-mono tabular-nums">
+                {executiveBriefing.metrics.enabledSpecialtiesCount}
+              </strong>
+            </span>
+            {executiveBriefing.metrics.todayAppointments !== null && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {isAr ? 'مواعيد اليوم:' : "Today's Appointments:"}{' '}
+                  <strong className="font-mono tabular-nums">
+                    {executiveBriefing.metrics.todayAppointments}
+                  </strong>
+                </span>
+              </>
+            )}
+            {executiveBriefing.metrics.unconfirmedBookings !== null && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {isAr ? 'حجوزات بانتظار التأكيد:' : 'Unconfirmed Bookings:'}{' '}
+                  <strong className="font-mono tabular-nums">
+                    {executiveBriefing.metrics.unconfirmedBookings}
+                  </strong>
+                </span>
+              </>
+            )}
+            {executiveBriefing.metrics.openInvoicesCount !== null && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {isAr ? 'فواتير مفتوحة:' : 'Open Invoices:'}{' '}
+                  <strong className="font-mono tabular-nums">
+                    {executiveBriefing.metrics.openInvoicesCount}
+                  </strong>
+                </span>
+              </>
+            )}
+            {executiveBriefing.metrics.lowStockMedicationsCount !== null && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {isAr ? 'نواقص المخزون الدوائي:' : 'Low-Stock Alerts:'}{' '}
+                  <strong className="font-mono tabular-nums">
+                    {executiveBriefing.metrics.lowStockMedicationsCount}
+                  </strong>
+                </span>
+              </>
+            )}
+          </div>
+        )}
+
         {/* Sub-Workspace Navigation Tabs */}
         <div
           role="tablist"
           aria-label={isAr ? 'أقسام مركز الذكاء الطبي' : 'AI Medical Center Sections'}
-          className="flex items-center gap-1.5 overflow-x-auto pt-1 no-scrollbar border-t border-slate-100 dark:border-slate-800/80"
+          className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800/80"
         >
           {tabs
             .filter((t) => t.visible)
@@ -756,7 +853,19 @@ export function AiMedicalCenterView({
         </div>
       )}
 
-      {/* TAB 2: HAKEEM DENTAL AI & AI SMILE DESIGN */}
+      {/* TAB 1B: HAKEEM VOICE CLINICAL SCRIBE */}
+      {activeTab === 'voice_scribe' && canReadEmr && (
+        <VoiceClinicalScribePanel
+          language={language}
+          canWriteEmr={canWriteEmr}
+          canUseAi={canUseAi}
+          initialSpecialtyCode={initialSpecialtyCode}
+          onNotify={onNotify}
+          onDataChanged={() => void loadAiEngineOverview()}
+        />
+      )}
+
+      {/* TAB 2: HAKEEM DENTAL AI, 32-TOOTH FDI CHART & AI SMILE DESIGN */}
       {activeTab === 'dental_smile' && canReadEmr && (
         <DentalSmileStudio
           language={language}
@@ -775,6 +884,15 @@ export function AiMedicalCenterView({
           canUseAi={canUseAi}
           initialSpecialtyFilter={initialSpecialtyCode}
           onRequestPrint={onRequestPrint}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* TAB 3B: PATIENT HEALTH INTELLIGENCE LONGITUDINAL TIMELINE */}
+      {activeTab === 'health_timeline' && canReadEmr && (
+        <PatientHealthTimelinePanel
+          language={language}
+          onRequestPrint={(title, lines) => onRequestPrint(title, lines)}
           onNotify={onNotify}
         />
       )}

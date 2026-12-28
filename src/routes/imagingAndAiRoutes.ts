@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
@@ -42,6 +44,11 @@ import {
   enforceSimulationWatermark,
   validateMedicalImageUpload,
 } from '../utils/aiGovernanceLogic.ts';
+import {
+  evaluateLongitudinalStudyComparison,
+  issueSignedMedicalImageToken,
+  verifySignedMedicalImageToken,
+} from '../utils/specialtyClinicalCalculators.ts';
 import { ensureClinicSpecialtiesInitialized } from '../db/seedSpecialties.ts';
 import { recordAuditLog } from '../services/auditService.ts';
 import {
@@ -53,8 +60,306 @@ import {
 
 export const imagingAndAiRouter = Router();
 
-// Enforce authentication, active clinic tenant isolation, and anti-tenant-injection on every route
+const ALLOWED_STREAM_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const SAFE_ASSETS_BASE_DIR = path.resolve(process.cwd(), 'src', 'assets', 'images');
+
+// Short-lived HMAC-SHA256 signed private image stream endpoint (verifies cryptographic signature, TTL expiry, and tenant/patient DB ownership)
+imagingAndAiRouter.get('/imaging/stream/:token', async (req, res) => {
+  try {
+    const rawToken = typeof req.params['token'] === 'string' ? req.params['token'].trim() : '';
+    const verified = verifySignedMedicalImageToken(rawToken);
+    if (!verified.valid) {
+      const status = verified.reason === 'EXPIRED' ? 410 : 403;
+      res.status(status).json({
+        error:
+          verified.reason === 'EXPIRED'
+            ? 'انتهت صلاحية رابط الصورة الطبية المؤقت. يرجى طلب رابط معاينة جديد.'
+            : 'رابط الصورة الطبية المحمي غير صالح أو غير مصرح به.',
+        code: verified.reason,
+      });
+      return;
+    }
+
+    const { tenantId, imageId, patientId } = verified.payload;
+    const [img] = await db
+      .select()
+      .from(medicalImages)
+      .where(
+        and(
+          eq(medicalImages.id, imageId),
+          eq(medicalImages.tenantId, tenantId),
+          eq(medicalImages.patientId, patientId),
+        ),
+      )
+      .limit(1);
+
+    if (!img || !img.contentDataUrl) {
+      res.status(404).json({ error: 'الصورة الطبية غير متاحة.' });
+      return;
+    }
+
+    const safeMime = ALLOWED_STREAM_MIMES.has(img.mimeType) ? img.mimeType : 'image/jpeg';
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'");
+
+    if (img.contentDataUrl.startsWith('data:image/')) {
+      const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/.exec(
+        img.contentDataUrl,
+      );
+      if (!match) {
+        res.status(400).json({ error: 'تنسيق بيانات الصورة المخزنة غير مدعوم للبث المحمي.' });
+        return;
+      }
+      const buffer = Buffer.from(match[2], 'base64');
+      res.setHeader('Content-Type', match[1]);
+      res.send(buffer);
+      return;
+    }
+
+    if (img.contentDataUrl.startsWith('/src/assets/images/')) {
+      const relativeClean = img.contentDataUrl.replace(/^\/+/, '');
+      const resolvedFilePath = path.resolve(process.cwd(), relativeClean);
+      if (!resolvedFilePath.startsWith(SAFE_ASSETS_BASE_DIR + path.sep)) {
+        res.status(403).json({ error: 'مسار الملف المحمي غير مصرح به.' });
+        return;
+      }
+      const fileBuffer = await fs.readFile(resolvedFilePath);
+      res.setHeader('Content-Type', safeMime);
+      res.send(fileBuffer);
+      return;
+    }
+
+    res.status(400).json({ error: 'مصدر الصورة الطبية غير مدعوم للبث المؤقت.' });
+  } catch (error) {
+    console.error('GET /api/imaging/stream/:token error:', error);
+    res.status(500).json({ error: 'تعذر بث الصورة الطبية المحمية.' });
+  }
+});
+
+// Enforce authentication, active clinic tenant isolation, and anti-tenant-injection on every subsequent route
 imagingAndAiRouter.use(requireAuth, requireTenant, rejectCrossTenantPayload);
+
+// POST /api/imaging/images/:id/signed-url — Issue short-lived (5-minute) protected signed URL for an authorized medical image
+imagingAndAiRouter.post(
+  '/imaging/images/:id/signed-url',
+  requirePermission('emr:read'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const ctx = req.authContext!;
+      const imageId = parsePositiveInt(req.params['id']);
+      if (!imageId) {
+        res.status(400).json({ error: 'معرف الصورة الطبية غير صالح.' });
+        return;
+      }
+
+      const [img] = await db
+        .select()
+        .from(medicalImages)
+        .where(and(eq(medicalImages.id, imageId), eq(medicalImages.tenantId, tenantId)))
+        .limit(1);
+
+      if (!img) {
+        res.status(404).json({ error: 'الصورة الطبية غير موجودة في هذه العيادة.' });
+        return;
+      }
+
+      const issued = issueSignedMedicalImageToken({
+        tenantId,
+        imageId: img.id,
+        patientId: img.patientId,
+        ttlSeconds: 300,
+      });
+
+      await recordAuditLog({
+        tenantId,
+        userId: ctx.userId,
+        actorEmail: ctx.email,
+        action: 'MEDICAL_IMAGE_SIGNED_URL_ISSUED',
+        entityType: 'MEDICAL_IMAGE',
+        entityId: img.id,
+        metadata: {
+          patientId: img.patientId,
+          studyId: img.studyId,
+          ttlSeconds: issued.ttlSeconds,
+          expiresAtIso: issued.expiresAtIso,
+        },
+        ipAddress: req.ip ?? null,
+      });
+
+      res.json({
+        imageId: img.id,
+        studyId: img.studyId,
+        patientId: img.patientId,
+        signedStreamUrl: `/api/imaging/stream/${issued.token}`,
+        token: issued.token,
+        expiresAtIso: issued.expiresAtIso,
+        ttlSeconds: issued.ttlSeconds,
+        sha256Checksum: img.sha256Checksum,
+      });
+    } catch (error) {
+      console.error('POST /api/imaging/images/:id/signed-url error:', error);
+      res.status(500).json({ error: 'تعذر إصدار رابط الصورة الطبية المؤقت والمحمي.' });
+    }
+  },
+);
+
+// GET /api/imaging/studies/:id/compare/:compareId — Governed Same-Patient Longitudinal Study Comparison
+imagingAndAiRouter.get(
+  '/imaging/studies/:id/compare/:compareId',
+  requirePermission('emr:read'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const studyAId = parsePositiveInt(req.params['id']);
+      const studyBId = parsePositiveInt(req.params['compareId']);
+
+      if (!studyAId || !studyBId) {
+        res.status(400).json({ error: 'معرفا الدراستين غير صالحين للمقارنة.' });
+        return;
+      }
+
+      const studyRows = await db
+        .select({
+          study: imagingStudies,
+          patientName: patients.fullName,
+          patientMrn: patients.mrn,
+        })
+        .from(imagingStudies)
+        .innerJoin(
+          patients,
+          and(eq(imagingStudies.patientId, patients.id), eq(patients.tenantId, tenantId)),
+        )
+        .where(
+          and(
+            eq(imagingStudies.tenantId, tenantId),
+            inArray(imagingStudies.id, [studyAId, studyBId]),
+          ),
+        );
+
+      const rowA = studyRows.find((r) => r.study.id === studyAId);
+      const rowB = studyRows.find((r) => r.study.id === studyBId);
+
+      if (!rowA || !rowB) {
+        res.status(404).json({ error: 'إحدى دراستي التصوير غير موجودة في هذه العيادة.' });
+        return;
+      }
+
+      const images = await db
+        .select()
+        .from(medicalImages)
+        .where(
+          and(
+            eq(medicalImages.tenantId, tenantId),
+            inArray(medicalImages.studyId, [studyAId, studyBId]),
+          ),
+        )
+        .orderBy(medicalImages.id);
+
+      const imgA = images.find((i) => i.studyId === studyAId) ?? null;
+      const imgB = images.find((i) => i.studyId === studyBId) ?? null;
+
+      const imageIds = [imgA?.id, imgB?.id].filter((id): id is number => Boolean(id));
+      const annotations =
+        imageIds.length > 0
+          ? await db
+              .select()
+              .from(imagingAnnotations)
+              .where(
+                and(
+                  eq(imagingAnnotations.tenantId, tenantId),
+                  inArray(imagingAnnotations.imageId, imageIds),
+                ),
+              )
+              .orderBy(imagingAnnotations.id)
+          : [];
+
+      const annsA = imgA ? annotations.filter((a) => a.imageId === imgA.id) : [];
+      const annsB = imgB ? annotations.filter((a) => a.imageId === imgB.id) : [];
+
+      const firstNumericMeasure = (list: typeof annotations): number | null => {
+        const hit = list.find(
+          (a) => a.measurementValue !== null && Number.isFinite(Number(a.measurementValue)),
+        );
+        return hit ? Number(hit.measurementValue) : null;
+      };
+
+      const comparison = evaluateLongitudinalStudyComparison(
+        {
+          id: rowA.study.id,
+          tenantId,
+          patientId: rowA.study.patientId,
+          modality: rowA.study.modality,
+          studyTitle: rowA.study.studyTitle,
+          studyDate: rowA.study.studyDate,
+          qualityStatus: rowA.study.qualityStatus,
+          annotationsCount: annsA.length,
+          primaryMeasurementMm: firstNumericMeasure(annsA),
+        },
+        {
+          id: rowB.study.id,
+          tenantId,
+          patientId: rowB.study.patientId,
+          modality: rowB.study.modality,
+          studyTitle: rowB.study.studyTitle,
+          studyDate: rowB.study.studyDate,
+          qualityStatus: rowB.study.qualityStatus,
+          annotationsCount: annsB.length,
+          primaryMeasurementMm: firstNumericMeasure(annsB),
+        },
+      );
+
+      if (!comparison.allowed) {
+        res.status(400).json({
+          error: comparison.errorAr ?? 'تعذر إجراء المقارنة بين الدراستين.',
+          code: comparison.errorCode,
+        });
+        return;
+      }
+
+      const signedA = imgA
+        ? issueSignedMedicalImageToken({
+            tenantId,
+            imageId: imgA.id,
+            patientId: rowA.study.patientId,
+            ttlSeconds: 300,
+          })
+        : null;
+      const signedB = imgB
+        ? issueSignedMedicalImageToken({
+            tenantId,
+            imageId: imgB.id,
+            patientId: rowB.study.patientId,
+            ttlSeconds: 300,
+          })
+        : null;
+
+      res.json({
+        comparison,
+        studyA: {
+          ...rowA.study,
+          patientName: rowA.patientName,
+          patientMrn: rowA.patientMrn,
+          primaryImage: imgA,
+          signedStreamUrl: signedA ? `/api/imaging/stream/${signedA.token}` : null,
+          annotations: annsA,
+        },
+        studyB: {
+          ...rowB.study,
+          patientName: rowB.patientName,
+          patientMrn: rowB.patientMrn,
+          primaryImage: imgB,
+          signedStreamUrl: signedB ? `/api/imaging/stream/${signedB.token}` : null,
+          annotations: annsB,
+        },
+      });
+    } catch (error) {
+      console.error('GET /api/imaging/studies/:id/compare/:compareId error:', error);
+      res.status(500).json({ error: 'تعذر تحميل مقارنة الدراسات الطبية.' });
+    }
+  },
+);
 
 // ============================================================================
 // 1. MEDICAL IMAGING CENTER ENDPOINTS (/api/imaging/*)
