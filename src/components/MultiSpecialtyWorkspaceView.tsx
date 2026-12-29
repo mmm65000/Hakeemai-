@@ -18,6 +18,7 @@ import {
   Layers,
   Mic,
   Microscope,
+  Pill,
   Printer,
   RefreshCw,
   ScanLine,
@@ -46,6 +47,10 @@ import { formatMoney } from '../utils/exportHelpers';
 
 import type { AiMedicalCenterTab } from './AiMedicalCenterView';
 import type { DentalSubMode } from './DentalSmileStudio';
+import type {
+  EnrichedMedicationSuggestion,
+  SpecialtyStudioSubMode,
+} from '../utils/specialtyAiClinicalSuiteLogic';
 
 interface MultiSpecialtyWorkspaceViewProps {
   currency: string;
@@ -59,6 +64,7 @@ interface MultiSpecialtyWorkspaceViewProps {
     tab: AiMedicalCenterTab,
     specialtyCode: MedicalSpecialtyCode,
     dentalSubMode?: DentalSubMode,
+    specialtyStudioMode?: SpecialtyStudioSubMode,
   ) => void;
   onNavigateSection?: (section: 'patients' | 'reports' | 'ai' | 'appointments' | 'finance') => void;
   onRequestPrint: (title: string, lines: string[]) => void;
@@ -84,67 +90,67 @@ const SPECIALTY_AI_PRESENTATION: Record<
     shortAr: 'الباطنة',
     aiLabelEn: 'Internal Medicine AI',
     icon: Stethoscope,
-    defaultAiTab: 'specialty_workbench',
+    defaultAiTab: 'specialty_studio',
   },
   DERMATOLOGY: {
     shortAr: 'الجلدية',
     aiLabelEn: 'Dermatology AI',
     icon: Microscope,
-    defaultAiTab: 'specialty_workbench',
+    defaultAiTab: 'specialty_studio',
   },
   OPHTHALMOLOGY: {
     shortAr: 'العيون',
     aiLabelEn: 'Ophthalmology AI',
     icon: Eye,
-    defaultAiTab: 'specialty_workbench',
+    defaultAiTab: 'specialty_studio',
   },
   CARDIOLOGY: {
     shortAr: 'القلب',
     aiLabelEn: 'Cardiology AI',
     icon: HeartPulse,
-    defaultAiTab: 'specialty_workbench',
+    defaultAiTab: 'specialty_studio',
   },
   PEDIATRICS: {
     shortAr: 'الأطفال',
     aiLabelEn: 'Pediatrics AI',
     icon: Baby,
-    defaultAiTab: 'specialty_workbench',
+    defaultAiTab: 'specialty_studio',
   },
   ORTHOPEDICS: {
     shortAr: 'العظام',
     aiLabelEn: 'Orthopedics AI',
     icon: Bone,
-    defaultAiTab: 'imaging_center',
+    defaultAiTab: 'specialty_studio',
   },
   OBGYN: {
     shortAr: 'النساء والتوليد',
     aiLabelEn: 'OB/GYN AI',
     icon: HeartPulse,
-    defaultAiTab: 'specialty_workbench',
+    defaultAiTab: 'specialty_studio',
   },
   RADIOLOGY: {
     shortAr: 'الأشعة',
     aiLabelEn: 'Radiology AI',
     icon: ScanLine,
-    defaultAiTab: 'imaging_center',
+    defaultAiTab: 'specialty_studio',
   },
   ENT: {
     shortAr: 'الأنف والأذن',
     aiLabelEn: 'ENT AI',
     icon: Ear,
-    defaultAiTab: 'specialty_copilot',
+    defaultAiTab: 'specialty_studio',
   },
   PHYSIOTHERAPY: {
     shortAr: 'العلاج الطبيعي',
     aiLabelEn: 'Physiotherapy AI',
     icon: Activity,
-    defaultAiTab: 'specialty_copilot',
+    defaultAiTab: 'specialty_studio',
   },
   COSMETIC_MEDICINE: {
     shortAr: 'التجميل والليزر',
     aiLabelEn: 'Aesthetic Medicine AI',
     icon: Sparkles,
-    defaultAiTab: 'imaging_center',
+    defaultAiTab: 'specialty_studio',
   },
 };
 
@@ -341,6 +347,20 @@ export function MultiSpecialtyWorkspaceView({
   const [structuredValues, setStructuredValues] = useState<Record<string, unknown>>({});
   const [submittingExam, setSubmittingExam] = useState(false);
 
+  // Inline Exam-Form AI Diagnosis & Medication Assist State
+  const [runningInlineAiAssist, setRunningInlineAiAssist] = useState(false);
+  const [inlineAiAssistDraft, setInlineAiAssistDraft] = useState<{
+    primaryDiagnosis: {
+      diagnosisText: string;
+      icd10Code: string;
+      clinicalReasoning: string;
+    };
+    redFlags: string[];
+    suggestedMedications: EnrichedMedicationSuggestion[];
+    nonPharmacologicalPlan: string[];
+    followUpSchedule: string;
+  } | null>(null);
+
   // Custom Template Creation Form State
   const [showNewTemplateForm, setShowNewTemplateForm] = useState(false);
   const [tplTitleAr, setTplTitleAr] = useState('');
@@ -422,6 +442,7 @@ export function MultiSpecialtyWorkspaceView({
     setDiagnosisText('');
     setTreatmentPlan('');
     setClinicalNotes('');
+    setInlineAiAssistDraft(null);
     const defaults: Record<string, unknown> = {};
     if (spec) {
       for (const field of spec.formSchema) {
@@ -1190,11 +1211,13 @@ export function MultiSpecialtyWorkspaceView({
                       {onOpenAiCenter && canReadEmr && (
                         <button
                           type="button"
+                          aria-label={`${isAr ? 'وحدة AI' : 'Open AI'} — ${isAr ? spec.nameAr : spec.nameEn}`}
                           onClick={() =>
                             onOpenAiCenter(
                               meta.defaultAiTab,
                               spec.code,
                               spec.code === 'DENTISTRY' ? 'SMILE_STUDIO' : undefined,
+                              spec.code !== 'DENTISTRY' ? 'DIAGNOSIS_RX' : undefined,
                             )
                           }
                           className="h-8 px-2.5 rounded-lg border border-[#4DB7BD]/60 text-xs font-semibold text-[#173D5A] dark:text-[#4DB7BD] hover:bg-[#4DB7BD]/10 transition-colors whitespace-nowrap"
@@ -1226,6 +1249,41 @@ export function MultiSpecialtyWorkspaceView({
                           className="h-7 px-1.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[10px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
                         >
                           Ortho AI
+                        </button>
+                      </div>
+                    )}
+
+                    {spec.code !== 'DENTISTRY' && onOpenAiCenter && canReadEmr && (
+                      <div className="grid grid-cols-3 gap-1">
+                        <button
+                          type="button"
+                          aria-label={`${isAr ? 'قراءة أشعة AI' : 'Scan AI'} — ${isAr ? spec.nameAr : spec.nameEn}`}
+                          onClick={() =>
+                            onOpenAiCenter('specialty_studio', spec.code, undefined, 'IMAGING_READER')
+                          }
+                          className="h-7 px-1.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[10px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                        >
+                          {isAr ? 'أشعة AI' : 'Scan AI'}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`${isAr ? 'تشخيص سريري AI' : 'Diagnosis AI'} — ${isAr ? spec.nameAr : spec.nameEn}`}
+                          onClick={() =>
+                            onOpenAiCenter('specialty_studio', spec.code, undefined, 'DIAGNOSIS_RX')
+                          }
+                          className="h-7 px-1.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[10px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                        >
+                          {isAr ? 'تشخيص AI' : 'Diag AI'}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`${isAr ? 'اقتراح أدوية وروشتة AI' : 'Smart Rx AI'} — ${isAr ? spec.nameAr : spec.nameEn}`}
+                          onClick={() =>
+                            onOpenAiCenter('specialty_studio', spec.code, undefined, 'DIAGNOSIS_RX')
+                          }
+                          className="h-7 px-1.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[10px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                        >
+                          {isAr ? 'أدوية AI' : 'Smart Rx'}
                         </button>
                       </div>
                     )}
@@ -1379,16 +1437,59 @@ export function MultiSpecialtyWorkspaceView({
                 </>
               )}
               {onOpenAiCenter && canReadEmr && activeSpecialtyMeta.code !== 'DENTISTRY' && (
-                <button
-                  type="button"
-                  onClick={() => onOpenAiCenter('specialty_workbench', activeSpecialtyMeta.code)}
-                  className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <FlaskConical className="w-3.5 h-3.5 text-[#4DB7BD]" />
-                  <span>
-                    {isAr ? 'الحاسبات التخصصية وفحص التعارضات' : 'Specialty Workbench & Rx Safety'}
-                  </span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenAiCenter(
+                        'specialty_studio',
+                        activeSpecialtyMeta.code,
+                        undefined,
+                        'DIAGNOSIS_RX',
+                      )
+                    }
+                    className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#173D5A] text-white hover:bg-[#102B40] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Pill className="w-3.5 h-3.5 text-[#4DB7BD]" />
+                    <span>
+                      {isAr
+                        ? 'التشخيص الذكي واقتراح الأدوية AI'
+                        : 'AI Diagnosis & Smart Rx'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenAiCenter(
+                        'specialty_studio',
+                        activeSpecialtyMeta.code,
+                        undefined,
+                        'IMAGING_READER',
+                      )
+                    }
+                    className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <ScanLine className="w-3.5 h-3.5 text-[#4DB7BD]" />
+                    <span>
+                      {isAr ? 'قراءة وفحص الأشعة AI' : 'AI Medical Scan Reader'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenAiCenter(
+                        'specialty_studio',
+                        activeSpecialtyMeta.code,
+                        undefined,
+                        'CALCULATORS',
+                      )
+                    }
+                    className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <FlaskConical className="w-3.5 h-3.5 text-[#4DB7BD]" />
+                    <span>{isAr ? 'الحاسبات التخصصية' : 'Specialty Calculators'}</span>
+                  </button>
+                </>
               )}
               {onOpenAiCenter && canReadEmr && (
                 <button
@@ -1828,6 +1929,216 @@ export function MultiSpecialtyWorkspaceView({
                 placeholder={isAr ? 'العلامات السريرية المرصودة...' : 'Objective clinical findings...'}
                 className="w-full p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
               />
+            </div>
+
+            {/* Inline AI Diagnosis & Smart Prescription Assistant inside Exam Form */}
+            <div className="sm:col-span-2 p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="font-bold text-[#173D5A] dark:text-white">
+                    {isAr
+                      ? 'مساعد التشخيص التفريقي واقتراح الأدوية بالذكاء الاصطناعي'
+                      : 'Inline AI Differential Diagnosis & Medication Recommender'}
+                  </div>
+                  <p className="text-slate-500 dark:text-slate-400">
+                    {isAr
+                      ? 'يحلل الشكوى والقياسات التخصصية المدخلة أعلاه ويقترح كود ICD-10 والأدوية المفحوصة ضد حساسيات المريض'
+                      : 'Analyzes complaint & entered measurements to suggest ICD-10 diagnosis and safety-screened medications'}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={runningInlineAiAssist || !patientId}
+                    onClick={async () => {
+                      if (!patientId) {
+                        onNotify('يرجى اختيار المريض أولاً.', 'error');
+                        return;
+                      }
+                      const structuredLines = buildSpecialtyStructuredReportLines(
+                        selectedCode,
+                        structuredValues,
+                        language,
+                      );
+                      const effectiveComplaint =
+                        chiefComplaint.trim() ||
+                        (isAr
+                          ? `مراجعة سريرية في عيادة ${activeSpecialtyMeta.nameAr}`
+                          : `Clinical consultation in ${activeSpecialtyMeta.nameEn}`);
+                      const effectiveFindings =
+                        clinicalExamination.trim() ||
+                        structuredLines.join(' · ') ||
+                        effectiveComplaint;
+
+                      setRunningInlineAiAssist(true);
+                      try {
+                        const res = await apiFetch<{
+                          clinicalPlan: {
+                            primaryDiagnosis: {
+                              diagnosisText: string;
+                              icd10Code: string;
+                              clinicalReasoning: string;
+                            };
+                            redFlags: string[];
+                            suggestedMedications: EnrichedMedicationSuggestion[];
+                            nonPharmacologicalPlan: string[];
+                            followUpSchedule: string;
+                          };
+                        }>('/api/ai-engine/specialty-suite/diagnose-and-prescribe', {
+                          method: 'POST',
+                          body: JSON.stringify({
+                            patientId: Number(patientId),
+                            specialtyCode: selectedCode,
+                            chiefComplaint: effectiveComplaint,
+                            clinicalFindings: effectiveFindings,
+                            measurementsSummary: structuredLines.join(' · ') || undefined,
+                            language,
+                          }),
+                        });
+                        setInlineAiAssistDraft(res.clinicalPlan);
+                        onNotify(
+                          isAr
+                            ? 'تم توليد مقترح التشخيص والأدوية؛ راجعه واضغط "تطبيق في نموذج الفحص" لإدراجه.'
+                            : 'Generated AI diagnosis and medication suggestions.',
+                        );
+                      } catch (err) {
+                        onNotify(
+                          err instanceof Error ? err.message : 'تعذر تشغيل مساعد التشخيص الذكي.',
+                          'error',
+                        );
+                      } finally {
+                        setRunningInlineAiAssist(false);
+                      }
+                    }}
+                    className="h-9 px-3.5 rounded-lg bg-[#173D5A] hover:bg-[#102B40] text-white font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Bot className="w-3.5 h-3.5 text-[#4DB7BD]" />
+                    <span>
+                      {runningInlineAiAssist
+                        ? isAr
+                          ? 'جاري التحليل وفحص الأدوية...'
+                          : 'Analyzing...'
+                        : isAr
+                        ? 'اقتراح التشخيص والأدوية AI'
+                        : 'Suggest Diagnosis & Medications AI'}
+                    </span>
+                  </button>
+
+                  {onOpenAiCenter && canReadEmr && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenAiCenter(
+                          selectedCode === 'DENTISTRY' ? 'dental_smile' : 'specialty_studio',
+                          selectedCode,
+                          selectedCode === 'DENTISTRY' ? 'DENTAL_XRAY_AI' : undefined,
+                          selectedCode !== 'DENTISTRY' ? 'IMAGING_READER' : undefined,
+                        )
+                      }
+                      className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-900 font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <ScanLine className="w-3.5 h-3.5 text-[#4DB7BD]" />
+                      <span>{isAr ? 'فتح قارئ الأشعة AI' : 'Open Scan Reader AI'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {inlineAiAssistDraft && (
+                <div className="p-3.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-[#173D5A] dark:text-[#4DB7BD]">
+                      {inlineAiAssistDraft.primaryDiagnosis.diagnosisText} (
+                      <span className="font-mono">
+                        {inlineAiAssistDraft.primaryDiagnosis.icd10Code}
+                      </span>
+                      )
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDiagnosisCode(inlineAiAssistDraft.primaryDiagnosis.icd10Code);
+                        setDiagnosisText(inlineAiAssistDraft.primaryDiagnosis.diagnosisText);
+                        setClinicalAssessment(
+                          inlineAiAssistDraft.primaryDiagnosis.clinicalReasoning,
+                        );
+                        const safeMeds = inlineAiAssistDraft.suggestedMedications.filter(
+                          (m) => m.safetyStatus !== 'CRITICAL_BLOCKED',
+                        );
+                        const medsLines = safeMeds.map(
+                          (m, i) =>
+                            `${i + 1}) ${m.drugName} — ${m.dosage} · ${m.frequency} · ${m.duration} (${m.route})`,
+                        );
+                        const combinedPlan = [
+                          ...medsLines,
+                          ...inlineAiAssistDraft.nonPharmacologicalPlan,
+                          inlineAiAssistDraft.followUpSchedule
+                            ? `المتابعة: ${inlineAiAssistDraft.followUpSchedule}`
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join('\n');
+                        setTreatmentPlan(combinedPlan);
+                        onNotify(
+                          isAr
+                            ? 'تم إدراج التشخيص وكود ICD-10 والأدوية الآمنة في نموذج الفحص لمراجعة الطبيب.'
+                            : 'Populated diagnosis and safe medications into exam form.',
+                        );
+                      }}
+                      className="h-8 px-3 rounded-lg bg-[#22A06B] hover:bg-emerald-700 text-white font-semibold whitespace-nowrap"
+                    >
+                      {isAr
+                        ? 'تطبيق التشخيص والأدوية في نموذج الفحص'
+                        : 'Apply Diagnosis & Medications to Form'}
+                    </button>
+                  </div>
+
+                  <p className="text-slate-700 dark:text-slate-300">
+                    {inlineAiAssistDraft.primaryDiagnosis.clinicalReasoning}
+                  </p>
+
+                  {inlineAiAssistDraft.suggestedMedications.length > 0 && (
+                    <div className="space-y-1 pt-1 border-t border-slate-100 dark:border-slate-800">
+                      <div className="font-semibold text-slate-800 dark:text-slate-200">
+                        {isAr ? 'الأدوية المقترحة وفحص السلامة:' : 'Suggested Medications:'}
+                      </div>
+                      {inlineAiAssistDraft.suggestedMedications.map((m, idx) => (
+                        <div
+                          key={idx}
+                          className="flex flex-wrap items-center justify-between gap-2 text-slate-700 dark:text-slate-300"
+                        >
+                          <span>
+                            • <strong>{m.drugName}</strong> ({m.dosage} · {m.frequency} ·{' '}
+                            {m.duration})
+                          </span>
+                          <span
+                            className={
+                              m.safetyStatus === 'CRITICAL_BLOCKED'
+                                ? 'text-[#DC2626] font-bold'
+                                : m.safetyStatus === 'CAUTION_REVIEW'
+                                ? 'text-[#D97706] font-semibold'
+                                : 'text-[#16A34A] font-semibold'
+                            }
+                          >
+                            {m.safetyStatus === 'CRITICAL_BLOCKED'
+                              ? isAr
+                                ? 'ممنوع — تعارض حرج'
+                                : 'Blocked'
+                              : m.safetyStatus === 'CAUTION_REVIEW'
+                              ? isAr
+                                ? 'تنبيه للمراجعة'
+                                : 'Caution'
+                              : isAr
+                              ? 'آمن للتوصيف'
+                              : 'Safe'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="space-y-1.5">

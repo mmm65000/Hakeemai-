@@ -64,7 +64,12 @@ interface PatientsViewProps {
   canWriteEmr: boolean;
   enabledSpecialtyCodes?: MedicalSpecialtyCode[];
   onOpenAiForPatient?: (
-    tab: 'health_timeline' | 'specialty_workbench' | 'dental_smile' | 'voice_scribe',
+    tab:
+      | 'specialty_studio'
+      | 'health_timeline'
+      | 'specialty_workbench'
+      | 'dental_smile'
+      | 'voice_scribe',
     patientId: number,
     dentalSubMode?: 'SMILE_STUDIO' | 'FDI_CHART_PLANNER',
   ) => void;
@@ -420,6 +425,14 @@ export function PatientsView({
 
             {onOpenAiForPatient && (
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onOpenAiForPatient('specialty_studio', pat.id)}
+                  className="h-9 px-3.5 rounded-lg bg-[#173D5A] text-white hover:bg-[#102B40] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Stethoscope className="w-3.5 h-3.5 text-[#4DB7BD] shrink-0" />
+                  <span>تشخيص وأشعة وأدوية AI</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => onOpenAiForPatient('health_timeline', pat.id)}

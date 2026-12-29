@@ -56,50 +56,47 @@ async function runCatalogSeed(): Promise<void> {
       .where(isNull(specialtyTemplates.tenantId)),
   ]);
 
-  if (existingSpecs.length < MEDICAL_SPECIALTY_REGISTRY.length) {
-    // 1. Upsert all 12 Medical Specialties into medical_specialties
-    for (const desc of MEDICAL_SPECIALTY_REGISTRY) {
-      await db
-        .insert(medicalSpecialties)
-        .values({
-          code: desc.code,
+  // 1. Always upsert all 12 Medical Specialties so upgraded AI capabilities & imaging support stay in sync
+  for (const desc of MEDICAL_SPECIALTY_REGISTRY) {
+    await db
+      .insert(medicalSpecialties)
+      .values({
+        code: desc.code,
+        nameAr: desc.nameAr,
+        nameEn: desc.nameEn,
+        category: desc.category,
+        iconKey: desc.iconKey,
+        descriptionAr: desc.descriptionAr,
+        descriptionEn: desc.descriptionEn,
+        defaultDurationMin: desc.defaultDurationMin,
+        defaultFee: desc.defaultFee,
+        supportsImaging: desc.supportsImaging,
+        supportsVisualSimulation: desc.supportsVisualSimulation,
+        formSchemaJson: desc.formSchema as unknown as Record<string, unknown>[],
+        aiCapabilitiesJson: desc.aiCapabilities,
+        sortOrder: desc.sortOrder,
+        isActive: true,
+      })
+      .onConflictDoUpdate({
+        target: medicalSpecialties.code,
+        set: {
           nameAr: desc.nameAr,
           nameEn: desc.nameEn,
-          category: desc.category,
-          iconKey: desc.iconKey,
           descriptionAr: desc.descriptionAr,
           descriptionEn: desc.descriptionEn,
-          defaultDurationMin: desc.defaultDurationMin,
-          defaultFee: desc.defaultFee,
-          supportsImaging: desc.supportsImaging,
-          supportsVisualSimulation: desc.supportsVisualSimulation,
           formSchemaJson: desc.formSchema as unknown as Record<string, unknown>[],
           aiCapabilitiesJson: desc.aiCapabilities,
+          supportsImaging: desc.supportsImaging,
+          supportsVisualSimulation: desc.supportsVisualSimulation,
           sortOrder: desc.sortOrder,
-          isActive: true,
-        })
-        .onConflictDoUpdate({
-          target: medicalSpecialties.code,
-          set: {
-            nameAr: desc.nameAr,
-            nameEn: desc.nameEn,
-            descriptionAr: desc.descriptionAr,
-            descriptionEn: desc.descriptionEn,
-            formSchemaJson: desc.formSchema as unknown as Record<string, unknown>[],
-            aiCapabilitiesJson: desc.aiCapabilities,
-            supportsImaging: desc.supportsImaging,
-            supportsVisualSimulation: desc.supportsVisualSimulation,
-            sortOrder: desc.sortOrder,
-            updatedAt: new Date(),
-          },
-        });
-    }
+          updatedAt: new Date(),
+        },
+      });
   }
 
-  const allSpecs =
-    existingSpecs.length >= MEDICAL_SPECIALTY_REGISTRY.length
-      ? existingSpecs
-      : await db.select({ id: medicalSpecialties.id, code: medicalSpecialties.code }).from(medicalSpecialties);
+  const allSpecs = await db
+    .select({ id: medicalSpecialties.id, code: medicalSpecialties.code })
+    .from(medicalSpecialties);
   const specIdByCode = new Map(allSpecs.map((s) => [s.code, s.id]));
 
   // 2. Seed Specialty Modules & System Default Examination Templates

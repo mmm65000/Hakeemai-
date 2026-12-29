@@ -54,10 +54,14 @@ import {
   isTenantSpecialtyEnabled,
 } from '../db/seedSpecialties.ts';
 import { recordAuditLog } from '../services/auditService.ts';
+import { normalizeMedicalSpecialtyCode } from '../utils/specialtyIsolationLogic.ts';
 import {
+  approveSpecialtyAiDraftToEmrAndPrescription,
   executeAiSmileDesignAnalysis,
   executeImagingGovernanceOrAssist,
   executeSpecialtyClinicalCopilot,
+  executeSpecialtyDiagnosisAndPrescriptionAi,
+  executeSpecialtyMedicalImagingAiReader,
   reviewAiResultByPhysician,
 } from '../services/hakeemAiEngine.ts';
 
@@ -1779,3 +1783,314 @@ imagingAndAiRouter.post(
     }
   },
 );
+
+// ============================================================================
+// 5. ALL-SPECIALTY AI CLINICAL SUITE ENDPOINTS (/api/ai-engine/specialty-suite/*)
+// ============================================================================
+
+const specialtyImagingReadSchema = z.object({
+  patientId: z.number().int().positive(),
+  specialtyCode: z.string().trim().min(2).max(60),
+  studyId: z.number().int().positive().nullable().optional(),
+  inlineImage: z
+    .object({
+      fileName: z.string().trim().min(1).max(220),
+      mimeType: z.string().trim().min(3).max(80),
+      contentDataUrl: z.string().trim().min(20),
+      modality: z.enum(ALLOWED_IMAGING_MODALITIES),
+      bodyRegion: z.string().trim().min(2).max(180),
+      studyTitle: z.string().trim().min(3).max(220),
+      widthPx: z.number().int().positive().max(12000).nullable().optional(),
+      heightPx: z.number().int().positive().max(12000).nullable().optional(),
+    })
+    .nullable()
+    .optional(),
+  clinicalIndication: z.string().trim().min(3).max(1200),
+  saveRoiAnnotations: z.boolean().optional(),
+  language: z.enum(['ar', 'en']).default('ar'),
+});
+
+imagingAndAiRouter.post(
+  '/ai-engine/specialty-suite/imaging-read',
+  requirePermission('emr:read'),
+  requirePermission('ai:use'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const ctx = req.authContext!;
+      const parsed = specialtyImagingReadSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'بيانات فحص وقراءة الأشعة الطبية غير مكتملة أو غير صالحة.' });
+        return;
+      }
+
+      const specialtyCode = normalizeMedicalSpecialtyCode(parsed.data.specialtyCode);
+      if (!specialtyCode) {
+        res.status(400).json({ error: 'رمز التخصص الطبي غير معتمد.' });
+        return;
+      }
+
+      if (!(await isTenantSpecialtyEnabled(tenantId, specialtyCode))) {
+        res.status(403).json({
+          error: 'هذا التخصص غير مفعل في حساب عيادتك الحالي.',
+          code: 'SPECIALTY_NOT_ENABLED_FOR_TENANT',
+        });
+        return;
+      }
+
+      if (!(await verifyPatientInTenant(tenantId, parsed.data.patientId))) {
+        res.status(404).json({ error: 'ملف المريض غير موجود في هذه العيادة.' });
+        return;
+      }
+
+      if (parsed.data.inlineImage && !hasPermission(ctx.role, 'emr:write', ctx.permissions)) {
+        res.status(403).json({ error: 'رفع صورة أشعة جديدة لملف المريض يتطلب صلاحية التوثيق السريري (emr:write).' });
+        return;
+      }
+
+      const result = await executeSpecialtyMedicalImagingAiReader({
+        tenantId,
+        ctx,
+        patientId: parsed.data.patientId,
+        specialtyCode,
+        studyId: parsed.data.studyId ?? null,
+        inlineImage: parsed.data.inlineImage ?? null,
+        clinicalIndication: parsed.data.clinicalIndication,
+        saveRoiAnnotations: Boolean(parsed.data.saveRoiAnnotations),
+        language: parsed.data.language,
+        ipAddress: req.ip ?? null,
+      });
+
+      res.json(result);
+    } catch (error) {
+      console.error('POST /api/ai-engine/specialty-suite/imaging-read error:', error);
+      res.status(500).json({
+        error:
+          error instanceof Error ? error.message : 'تعذر تنفيذ قراءة وفحص الأشعة بالذكاء الاصطناعي.',
+      });
+    }
+  },
+);
+
+const specialtyDiagnoseAndRxSchema = z.object({
+  patientId: z.number().int().positive(),
+  specialtyCode: z.string().trim().min(2).max(60),
+  chiefComplaint: z.string().trim().min(3).max(2000),
+  clinicalFindings: z.string().trim().min(3).max(3000),
+  measurementsSummary: z.string().trim().max(1200).optional(),
+  numericContext: z
+    .object({
+      weightKg: z.number().positive().max(300).nullable().optional(),
+      ageYears: z.number().min(0).max(130).nullable().optional(),
+      creatinineMgDl: z.number().positive().max(25).nullable().optional(),
+      potassiumMeqL: z.number().positive().max(12).nullable().optional(),
+      iopMaxMmHg: z.number().positive().max(90).nullable().optional(),
+      qtcMs: z.number().positive().max(800).nullable().optional(),
+      isPregnant: z.boolean().nullable().optional(),
+    })
+    .optional(),
+  language: z.enum(['ar', 'en']).default('ar'),
+});
+
+imagingAndAiRouter.post(
+  '/ai-engine/specialty-suite/diagnose-and-prescribe',
+  requirePermission('emr:read'),
+  requirePermission('ai:use'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const ctx = req.authContext!;
+      const parsed = specialtyDiagnoseAndRxSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'بيانات الشكوى والفحص السريري غير مكتملة لتحليل التشخيص والأدوية.' });
+        return;
+      }
+
+      const specialtyCode = normalizeMedicalSpecialtyCode(parsed.data.specialtyCode);
+      if (!specialtyCode) {
+        res.status(400).json({ error: 'رمز التخصص الطبي غير معتمد.' });
+        return;
+      }
+
+      if (!(await isTenantSpecialtyEnabled(tenantId, specialtyCode))) {
+        res.status(403).json({
+          error: 'هذا التخصص غير مفعل في حساب عيادتك الحالي.',
+          code: 'SPECIALTY_NOT_ENABLED_FOR_TENANT',
+        });
+        return;
+      }
+
+      if (!(await verifyPatientInTenant(tenantId, parsed.data.patientId))) {
+        res.status(404).json({ error: 'ملف المريض غير موجود في هذه العيادة.' });
+        return;
+      }
+
+      const result = await executeSpecialtyDiagnosisAndPrescriptionAi({
+        tenantId,
+        ctx,
+        patientId: parsed.data.patientId,
+        specialtyCode,
+        chiefComplaint: parsed.data.chiefComplaint,
+        clinicalFindings: parsed.data.clinicalFindings,
+        measurementsSummary: parsed.data.measurementsSummary,
+        numericContext: parsed.data.numericContext,
+        language: parsed.data.language,
+        ipAddress: req.ip ?? null,
+      });
+
+      res.json(result);
+    } catch (error) {
+      console.error('POST /api/ai-engine/specialty-suite/diagnose-and-prescribe error:', error);
+      res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'تعذر توليد التشخيص التفريقي واقتراح الأدوية بالذكاء الاصطناعي.',
+      });
+    }
+  },
+);
+
+const approveSpecialtyAiToEmrSchema = z.object({
+  patientId: z.number().int().positive(),
+  doctorId: z.number().int().positive().nullable().optional(),
+  specialtyCode: z.string().trim().min(2).max(60),
+  aiResultId: z.number().int().positive().nullable().optional(),
+  chiefComplaint: z.string().trim().min(3).max(2000),
+  clinicalExamination: z.string().trim().min(3).max(3000),
+  diagnosisCode: z.string().trim().max(40).default(''),
+  diagnosisText: z.string().trim().min(2).max(600),
+  clinicalAssessment: z.string().trim().max(1500).optional(),
+  treatmentPlanText: z.string().trim().min(3).max(3000),
+  generalPrescriptionInstructions: z.string().trim().max(1500).optional(),
+  selectedMedications: z
+    .array(
+      z.object({
+        medicationId: z.number().int().positive().nullable().optional(),
+        drugName: z.string().trim().min(2).max(220),
+        genericName: z.string().trim().max(220).optional(),
+        concentration: z.string().trim().max(120).nullable().optional(),
+        dosage: z.string().trim().min(1).max(160),
+        frequency: z.string().trim().min(1).max(160),
+        duration: z.string().trim().min(1).max(160),
+        route: z.string().trim().min(1).max(120),
+        instructions: z.string().trim().max(400).optional(),
+      }),
+    )
+    .max(12)
+    .default([]),
+  physicianOverrideNote: z.string().trim().max(800).optional(),
+  isPregnant: z.boolean().optional(),
+  pediatricWeightKg: z.number().positive().max(300).nullable().optional(),
+});
+
+imagingAndAiRouter.post(
+  '/ai-engine/specialty-suite/approve-to-emr',
+  requirePermission('emr:write'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const ctx = req.authContext!;
+      const parsed = approveSpecialtyAiToEmrSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'بيانات اعتماد التشخيص وإصدار الروشتة غير صالحة.' });
+        return;
+      }
+
+      const specialtyCode = normalizeMedicalSpecialtyCode(parsed.data.specialtyCode);
+      if (!specialtyCode) {
+        res.status(400).json({ error: 'رمز التخصص الطبي غير معتمد.' });
+        return;
+      }
+
+      if (!(await isTenantSpecialtyEnabled(tenantId, specialtyCode))) {
+        res.status(403).json({
+          error: 'هذا التخصص غير مفعل في حساب عيادتك الحالي.',
+          code: 'SPECIALTY_NOT_ENABLED_FOR_TENANT',
+        });
+        return;
+      }
+
+      if (!(await verifyPatientInTenant(tenantId, parsed.data.patientId))) {
+        res.status(404).json({ error: 'ملف المريض غير موجود في هذه العيادة.' });
+        return;
+      }
+
+      let resolvedDoctorId = parsed.data.doctorId ?? null;
+      if (resolvedDoctorId) {
+        if (!(await verifyDoctorInTenant(tenantId, resolvedDoctorId))) {
+          res.status(404).json({ error: 'الطبيب المحدد غير موجود في هذه العيادة.' });
+          return;
+        }
+      } else {
+        const [linkedDoc] = await db
+          .select({ id: doctors.id })
+          .from(doctors)
+          .where(and(eq(doctors.tenantId, tenantId), eq(doctors.userId, ctx.userId)))
+          .limit(1);
+        if (linkedDoc) {
+          resolvedDoctorId = linkedDoc.id;
+        } else {
+          const [firstDoc] = await db
+            .select({ id: doctors.id })
+            .from(doctors)
+            .where(eq(doctors.tenantId, tenantId))
+            .limit(1);
+          resolvedDoctorId = firstDoc?.id ?? null;
+        }
+      }
+
+      if (!resolvedDoctorId) {
+        res.status(400).json({ error: 'يجب وجود طبيب مسجل بالعيادة لاعتماد التشخيص وإصدار الروشتة.' });
+        return;
+      }
+
+      const approved = await approveSpecialtyAiDraftToEmrAndPrescription({
+        tenantId,
+        ctx,
+        patientId: parsed.data.patientId,
+        doctorId: resolvedDoctorId,
+        specialtyCode,
+        aiResultId: parsed.data.aiResultId ?? null,
+        chiefComplaint: parsed.data.chiefComplaint,
+        clinicalExamination: parsed.data.clinicalExamination,
+        diagnosisCode: parsed.data.diagnosisCode,
+        diagnosisText: parsed.data.diagnosisText,
+        clinicalAssessment: parsed.data.clinicalAssessment,
+        treatmentPlanText: parsed.data.treatmentPlanText,
+        generalPrescriptionInstructions: parsed.data.generalPrescriptionInstructions,
+        selectedMedications: parsed.data.selectedMedications,
+        physicianOverrideNote: parsed.data.physicianOverrideNote,
+        isPregnant: parsed.data.isPregnant,
+        pediatricWeightKg: parsed.data.pediatricWeightKg ?? null,
+        ipAddress: req.ip ?? null,
+      });
+
+      await recordAuditLog({
+        tenantId,
+        userId: ctx.userId,
+        actorEmail: ctx.email,
+        action: 'SPECIALTY_AI_DIAGNOSIS_AND_RX_APPROVED_TO_EMR',
+        entityType: 'SPECIALTY_EXAMINATION',
+        entityId: approved.specialtyExamination.id,
+        metadata: {
+          specialtyCode,
+          patientId: parsed.data.patientId,
+          doctorId: resolvedDoctorId,
+          prescriptionId: approved.prescription?.id ?? null,
+          medicationsCount: parsed.data.selectedMedications.length,
+        },
+        ipAddress: req.ip ?? null,
+      });
+
+      res.json(approved);
+    } catch (error) {
+      console.error('POST /api/ai-engine/specialty-suite/approve-to-emr error:', error);
+      const msg =
+        error instanceof Error ? error.message : 'تعذر اعتماد التشخيص وإصدار الروشتة في السجل الطبي.';
+      const status = msg.includes('ممنوع') || msg.includes('حجب') ? 400 : 500;
+      res.status(status).json({ error: msg });
+    }
+  },
+);
+

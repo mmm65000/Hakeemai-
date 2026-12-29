@@ -59,6 +59,7 @@ import type {
   DentalSubMode,
   PrintableImageBlock,
 } from './components/DentalSmileStudio';
+import type { SpecialtyStudioSubMode } from './utils/specialtyAiClinicalSuiteLogic';
 import { SuperAdminAndSettingsView } from './components/SuperAdminAndSettingsView';
 import { MultiSpecialtyWorkspaceView } from './components/MultiSpecialtyWorkspaceView';
 import { PublicBookingPortal } from './components/PublicBookingPortal';
@@ -145,6 +146,7 @@ export default function App() {
     specialtyCode?: MedicalSpecialtyCode;
     patientId?: number;
     dentalSubMode?: DentalSubMode;
+    specialtyStudioMode?: SpecialtyStudioSubMode;
   } | null>(null);
 
   // Sync HTML dir/lang and Dark Mode class
@@ -879,8 +881,8 @@ export default function App() {
                     );
                   }
                 }}
-                onOpenAiCenter={(tab, specialtyCode, dentalSubMode) => {
-                  setAiLaunchConfig({ tab, specialtyCode, dentalSubMode });
+                onOpenAiCenter={(tab, specialtyCode, dentalSubMode, specialtyStudioMode) => {
+                  setAiLaunchConfig({ tab, specialtyCode, dentalSubMode, specialtyStudioMode });
                   setActiveSection('ai');
                 }}
                 onNavigateSection={(sec) => setActiveSection(sec)}
@@ -963,6 +965,7 @@ export default function App() {
                 initialSpecialtyCode={aiLaunchConfig?.specialtyCode}
                 initialPatientId={aiLaunchConfig?.patientId}
                 initialDentalSubMode={aiLaunchConfig?.dentalSubMode}
+                initialSpecialtyStudioMode={aiLaunchConfig?.specialtyStudioMode}
                 language={language}
                 onRequestPrint={handleRequestPrint}
                 onNotify={showToast}

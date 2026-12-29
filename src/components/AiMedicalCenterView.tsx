@@ -28,8 +28,11 @@ import { AiAssistantView } from './AiAssistantView';
 import { VoiceClinicalScribePanel } from './VoiceClinicalScribePanel';
 import { PatientHealthTimelinePanel } from './PatientHealthTimelinePanel';
 import { SpecialtyAiWorkbenchPanel } from './SpecialtyAiWorkbenchPanel';
+import { SpecialtyClinicalAiStudio } from './SpecialtyClinicalAiStudio';
+import type { SpecialtyStudioSubMode } from '../utils/specialtyAiClinicalSuiteLogic';
 
 export type AiMedicalCenterTab =
+  | 'specialty_studio'
   | 'specialty_copilot'
   | 'specialty_workbench'
   | 'voice_scribe'
@@ -140,6 +143,7 @@ interface AiMedicalCenterViewProps {
   initialSpecialtyCode?: MedicalSpecialtyCode;
   initialPatientId?: number;
   initialDentalSubMode?: DentalSubMode;
+  initialSpecialtyStudioMode?: SpecialtyStudioSubMode;
   enabledSpecialtyCodes?: MedicalSpecialtyCode[];
   onRequestPrint: (
     title: string,
@@ -173,6 +177,7 @@ export function AiMedicalCenterView({
   initialSpecialtyCode,
   initialPatientId,
   initialDentalSubMode,
+  initialSpecialtyStudioMode,
   enabledSpecialtyCodes,
   onRequestPrint,
   onNotify,
@@ -200,10 +205,14 @@ export function AiMedicalCenterView({
 
   const sanitizeTab = (tab?: AiMedicalCenterTab): AiMedicalCenterTab => {
     if (tab === 'dental_smile' && !isDentistryEnabled) {
-      return canReadEmr ? 'specialty_copilot' : 'operational_assistant';
+      return canReadEmr ? 'specialty_studio' : 'operational_assistant';
     }
     if (tab) return tab;
-    return canReadEmr ? 'specialty_copilot' : 'operational_assistant';
+    if (!canReadEmr) return 'operational_assistant';
+    if (isSingleSpecialtyClinic && availableSpecialties[0]?.code === 'DENTISTRY') {
+      return 'dental_smile';
+    }
+    return 'specialty_studio';
   };
 
   const [activeTab, setActiveTab] = useState<AiMedicalCenterTab>(() => sanitizeTab(initialTab));
@@ -399,14 +408,25 @@ export function AiMedicalCenterView({
     visible: boolean;
   }> = [
     {
+      id: 'specialty_studio',
+      labelAr: isSingleSpecialtyClinic
+        ? `استوديو الأشعة والتشخيص والأدوية AI — ${availableSpecialties[0].nameAr}`
+        : 'استوديو الذكاء التخصصي (أشعة · تشخيص · أدوية)',
+      labelEn: isSingleSpecialtyClinic
+        ? `${availableSpecialties[0].nameEn} AI Clinical Studio`
+        : 'Specialty AI Studio (Scans · Diagnosis · Rx)',
+      icon: Stethoscope,
+      visible: canReadEmr,
+    },
+    {
       id: 'specialty_copilot',
       labelAr: isSingleSpecialtyClinic
-        ? `المساعد السريري — ${availableSpecialties[0].nameAr}`
-        : `المساعدات السريرية (${availableSpecialties.length})`,
+        ? `المساعد المفسر — ${availableSpecialties[0].nameAr}`
+        : `المساعدات المفسرة (${availableSpecialties.length})`,
       labelEn: isSingleSpecialtyClinic
         ? `${availableSpecialties[0].nameEn} Copilot`
-        : `Specialty Copilots (${availableSpecialties.length})`,
-      icon: Stethoscope,
+        : `Explainable Copilots (${availableSpecialties.length})`,
+      icon: FileCheck2,
       visible: canReadEmr,
     },
     {
@@ -632,6 +652,22 @@ export function AiMedicalCenterView({
             })}
         </div>
       </div>
+
+      {/* TAB 0: FLAGSHIP ALL-SPECIALTY AI CLINICAL STUDIO (SCAN READER + DIAGNOSIS + SMART RX) */}
+      {activeTab === 'specialty_studio' && canReadEmr && (
+        <SpecialtyClinicalAiStudio
+          language={language}
+          canWriteEmr={canWriteEmr}
+          canUseAi={canUseAi}
+          initialSpecialtyCode={initialSpecialtyCode}
+          initialPatientId={initialPatientId}
+          initialSubMode={initialSpecialtyStudioMode}
+          enabledSpecialtyCodes={enabledSpecialtyCodes}
+          onRequestPrint={onRequestPrint}
+          onNotify={onNotify}
+          onDataChanged={() => void loadAiEngineOverview()}
+        />
+      )}
 
       {/* TAB 1: 12-SPECIALTY EXPLAINABLE CLINICAL COPILOTS & PHYSICIAN REVIEW QUEUE */}
       {activeTab === 'specialty_copilot' && canReadEmr && (

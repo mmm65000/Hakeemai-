@@ -17,26 +17,39 @@ import {
   doctors,
   imagingAnnotations,
   imagingStudies,
+  inventory,
   laboratoryOrders,
   laboratoryResults,
   medicalImages,
   medicalRecords,
   medicalSpecialties,
   medicalVisits,
+  medications,
   patientAllergies,
   patients,
+  prescriptionItems,
+  prescriptions,
   specialtyExaminations,
   vitalSigns,
 } from '../db/schema.ts';
 import type { AuthContext } from '../middleware/auth.ts';
+import type { MedicalSpecialtyCode } from '../types/hakeem.ts';
 import { calculateAge, sanitizePatientContextForAi } from '../utils/clinicalLogic.ts';
 import {
   MANDATORY_SIMULATION_WATERMARK,
   classifyConfidenceAndUncertainty,
   evaluateAiModelGovernanceGate,
+  validateMedicalImageUpload,
   type AllowedMedicalImageMime,
+  type ImagingModalityCode,
   type SmileSimulationTypeCode,
 } from '../utils/aiGovernanceLogic.ts';
+import {
+  evaluateSpecialtyMedicationSafety,
+  getSpecialtyAiSuiteProfile,
+  type ProposedAiMedicationDraft,
+} from '../utils/specialtyAiClinicalSuiteLogic.ts';
+import { issueSignedMedicalImageToken } from '../utils/specialtyClinicalCalculators.ts';
 import { buildSpecialtyStructuredReportLines } from '../specialties/registry.ts';
 
 // ============================================================================
@@ -91,7 +104,11 @@ class GoogleGeminiProviderAdapter implements IAiModelProviderAdapter {
   ): Promise<AiEngineProviderResponse> {
     const startedAt = Date.now();
     const ai = getServerGeminiClient();
-    const effectiveModel = providerModelId.startsWith('gemini-') ? providerModelId : 'gemini-helium';
+    const baseModel = providerModelId.startsWith('gemini-') ? providerModelId : 'gemini-helium';
+    const effectiveModel =
+      request.imageInput && baseModel === 'gemini-helium' ? 'gemini-3.5-flash-lite' : baseModel;
+    const supportsMinimalThinking =
+      effectiveModel === 'gemini-helium' || effectiveModel === 'gemini-3.5-flash-lite';
 
     const inputPayload = request.imageInput
       ? [
@@ -112,7 +129,7 @@ class GoogleGeminiProviderAdapter implements IAiModelProviderAdapter {
       input: inputPayload,
       system_instruction: request.systemInstruction,
       generation_config: {
-        thinking_level: 'low',
+        thinking_level: supportsMinimalThinking ? 'minimal' : 'low',
       },
       response_format: {
         type: 'text',
@@ -1322,3 +1339,1067 @@ export async function reviewAiResultByPhysician(params: {
     aiResult: updatedResult,
   };
 }
+
+// ============================================================================
+// 8. ALL-SPECIALTY AI CLINICAL SUITE (IMAGING READER, DIAGNOSIS & SMART RX)
+// ============================================================================
+
+export async function executeSpecialtyMedicalImagingAiReader(params: {
+  tenantId: number;
+  ctx: AuthContext;
+  patientId: number;
+  specialtyCode: MedicalSpecialtyCode;
+  studyId?: number | null;
+  inlineImage?: {
+    fileName: string;
+    mimeType: string;
+    contentDataUrl: string;
+    modality: ImagingModalityCode;
+    bodyRegion: string;
+    studyTitle: string;
+    widthPx?: number | null;
+    heightPx?: number | null;
+  } | null;
+  clinicalIndication: string;
+  saveRoiAnnotations?: boolean;
+  language: 'ar' | 'en';
+  ipAddress?: string | null;
+}) {
+  const [specialtyRow] = await db
+    .select()
+    .from(medicalSpecialties)
+    .where(eq(medicalSpecialties.code, params.specialtyCode))
+    .limit(1);
+
+  if (!specialtyRow) {
+    throw new Error('التخصص الطبي المحدد غير موجود في السجل.');
+  }
+
+  const profile = getSpecialtyAiSuiteProfile(params.specialtyCode);
+
+  let targetStudy: typeof imagingStudies.$inferSelect | null = null;
+  let targetImage: typeof medicalImages.$inferSelect | null = null;
+
+  if (params.studyId) {
+    const [existingStudy] = await db
+      .select()
+      .from(imagingStudies)
+      .where(
+        and(
+          eq(imagingStudies.id, params.studyId),
+          eq(imagingStudies.tenantId, params.tenantId),
+          eq(imagingStudies.patientId, params.patientId),
+        ),
+      )
+      .limit(1);
+
+    if (!existingStudy) {
+      throw new Error('دراسة التصوير المحددة غير موجودة لهذا المريض داخل العيادة.');
+    }
+
+    const [img] = await db
+      .select()
+      .from(medicalImages)
+      .where(
+        and(
+          eq(medicalImages.studyId, existingStudy.id),
+          eq(medicalImages.tenantId, params.tenantId),
+        ),
+      )
+      .orderBy(medicalImages.id)
+      .limit(1);
+
+    targetStudy = existingStudy;
+    targetImage = img ?? null;
+  } else if (params.inlineImage) {
+    const validated = validateMedicalImageUpload({
+      fileName: params.inlineImage.fileName,
+      mimeType: params.inlineImage.mimeType,
+      contentDataUrl: params.inlineImage.contentDataUrl,
+      widthPx: params.inlineImage.widthPx ?? null,
+      heightPx: params.inlineImage.heightPx ?? null,
+    });
+
+    if (!validated.valid) {
+      throw new Error(validated.errorAr ?? 'ملف الصورة الطبية غير صالح أمنياً أو سريرياً.');
+    }
+
+    const [linkedDoc] = await db
+      .select({ id: doctors.id })
+      .from(doctors)
+      .where(and(eq(doctors.tenantId, params.tenantId), eq(doctors.userId, params.ctx.userId)))
+      .limit(1);
+
+    const studyUid = `HKM-${params.tenantId}-${params.specialtyCode}-${Date.now()}`;
+    const [createdStudy] = await db
+      .insert(imagingStudies)
+      .values({
+        tenantId: params.tenantId,
+        patientId: params.patientId,
+        doctorId: linkedDoc?.id ?? null,
+        medicalSpecialtyId: specialtyRow.id,
+        studyUid,
+        modality: params.inlineImage.modality,
+        bodyRegion: params.inlineImage.bodyRegion,
+        studyTitle: params.inlineImage.studyTitle,
+        clinicalIndication: params.clinicalIndication,
+        status: 'UNDER_REVIEW',
+        qualityStatus: validated.qualityStatus,
+      })
+      .returning();
+
+    const [createdImg] = await db
+      .insert(medicalImages)
+      .values({
+        tenantId: params.tenantId,
+        studyId: createdStudy.id,
+        patientId: params.patientId,
+        medicalSpecialtyId: specialtyRow.id,
+        imageCategory:
+          params.inlineImage.modality === 'DERMOSCOPY' || params.inlineImage.modality === 'DENTAL_PHOTO'
+            ? 'ORIGINAL_CLINICAL'
+            : 'RADIOGRAPH',
+        fileName: params.inlineImage.fileName,
+        mimeType: validated.normalizedMimeType,
+        fileSizeBytes: validated.estimatedByteSize,
+        widthPx: params.inlineImage.widthPx ?? null,
+        heightPx: params.inlineImage.heightPx ?? null,
+        storageKey: `tenant_${params.tenantId}/studies/${createdStudy.id}/${params.inlineImage.fileName}`,
+        contentDataUrl: params.inlineImage.contentDataUrl,
+        sha256Checksum: validated.sha256Checksum,
+        qualityScore: String(validated.qualityScore),
+        qualityPassed: validated.qualityPassed,
+        isOriginal: true,
+        uploadedByUserId: params.ctx.userId,
+      })
+      .returning();
+
+    targetStudy = createdStudy;
+    targetImage = createdImg;
+  } else {
+    throw new Error('يرجى اختيار دراسة تصوير مسجلة للمريض أو رفع صورة أشعة/فحص جديدة للتحليل.');
+  }
+
+  const multimodalImg = targetImage
+    ? await extractSafeImageForMultimodalInput({
+        mimeType: targetImage.mimeType,
+        contentDataUrl: targetImage.contentDataUrl,
+      })
+    : null;
+
+  if (!multimodalImg) {
+    throw new Error('تعذر قراءة بيانات الصورة الطبية لتحليلها بالذكاء الاصطناعي.');
+  }
+
+  const modelCode = selectSpecialtyCopilotModelCode(params.specialtyCode);
+  const resolved =
+    (await resolveGovernedModelAndVersion(modelCode)) ??
+    (await resolveGovernedModelAndVersion('HAKEEM_CLINICAL_COPILOT_GEMINI'));
+
+  if (!resolved) {
+    throw new Error('نموذج الذكاء السريري غير مسجل في سجل الحوكمة.');
+  }
+
+  const gate = evaluateAiModelGovernanceGate({
+    validationStatus: resolved.version.validationStatus,
+    isProductionEnabled: resolved.version.isProductionEnabled,
+    requiresAutonomousDiagnosis: false,
+  });
+
+  if (!gate.allowed) {
+    throw new Error(gate.reasonAr);
+  }
+
+  const { sanitizedContextText } = await buildSanitizedSpecialtyClinicalContext({
+    tenantId: params.tenantId,
+    patientId: params.patientId,
+    specialtyCode: params.specialtyCode,
+  });
+
+  const langRule =
+    params.language === 'en'
+      ? 'Respond in concise clinical English.'
+      : 'اكتب جميع المخرجات الطبية باللغة العربية السريرية الواضحة والدقيقة (مع رموز ICD-10 القياسية).';
+
+  const adapter = PROVIDER_ADAPTERS.GOOGLE_GEMINI;
+  const providerRes = await adapter.executeStructuredJson(resolved.version.providerModelId, {
+    systemInstruction: `أنت مساعد فحص وقراءة الصور الطبية والأشعة التخصصية في منصة HAKEEM AI لتخصص (${specialtyRow.nameAr} / ${specialtyRow.nameEn}).
+قواعد السلامة السريرية الإلزامية:
+1) جميع مخرجاتك قراءة استرشادية أولية (Preliminary Assistive Imaging Review) لمساعدة الطبيب المختص وليست تشخيصاً نهائياً مستقلاً.
+2) افحص الصورة المرفقة بدقة وفق نقاط الفحص التخصصية التالية:
+${profile.imagingFocusPointsAr.map((pt, idx) => `   ${idx + 1}. ${pt}`).join('\n')}
+3) حدد من 2 إلى 4 نقاط اهتمام بصرية (roiHighlights) بإحداثيات مئوية تقريبية على الصورة (xPercent بين 15 و 85، yPercent بين 15 و 85) لتوجيه نظر الطبيب الفاحص.
+4) اقترح التشخيصات التفريقية المحتملة مع أكواد ICD-10 والخطوات الاستكمالية الموصى بها.
+${langRule}`,
+    promptText: `تقنية التصوير: ${targetStudy.modality}
+المنطقة التشريحية: ${targetStudy.bodyRegion}
+عنوان الفحص: ${targetStudy.studyTitle}
+الداعي السريري للفحص: ${params.clinicalIndication || targetStudy.clinicalIndication || profile.defaultStudyTitleAr}
+
+السياق السريري للمريض (بدون بيانات هوية شخصية):
+${sanitizedContextText}`,
+    imageInput: multimodalImg,
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        technicalQualityAssessment: { type: 'string' },
+        anatomicalFindings: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              region: { type: 'string' },
+              observation: { type: 'string' },
+              status: { type: 'string', enum: ['NORMAL', 'ATTENTION', 'ABNORMAL'] },
+            },
+            required: ['region', 'observation', 'status'],
+          },
+        },
+        roiHighlights: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              label: { type: 'string' },
+              severity: { type: 'string', enum: ['NORMAL', 'ATTENTION', 'URGENT'] },
+              xPercent: { type: 'number' },
+              yPercent: { type: 'number' },
+              clinicalNote: { type: 'string' },
+            },
+            required: ['label', 'severity', 'xPercent', 'yPercent', 'clinicalNote'],
+          },
+        },
+        preliminaryImpression: { type: 'string' },
+        differentialDiagnoses: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              diagnosisText: { type: 'string' },
+              icd10Code: { type: 'string' },
+              likelihood: { type: 'string', enum: ['HIGH', 'MODERATE', 'LOW'] },
+            },
+            required: ['diagnosisText', 'icd10Code', 'likelihood'],
+          },
+        },
+        recommendedNextSteps: {
+          type: 'array',
+          items: { type: 'string' },
+        },
+        confidenceScore: { type: 'number' },
+        uncertaintyDisclaimer: { type: 'string' },
+      },
+      required: [
+        'technicalQualityAssessment',
+        'anatomicalFindings',
+        'roiHighlights',
+        'preliminaryImpression',
+        'differentialDiagnoses',
+        'recommendedNextSteps',
+        'confidenceScore',
+        'uncertaintyDisclaimer',
+      ],
+    },
+  });
+
+  const out = providerRes.parsedJson;
+  const conf = classifyConfidenceAndUncertainty(
+    Number(out.confidenceScore ?? 0.8),
+    resolved.version.confidenceThreshold,
+  );
+
+  // Clamp ROI coordinates safely inside [10, 90]
+  const rawRois = Array.isArray(out.roiHighlights) ? out.roiHighlights : [];
+  const normalizedRois = rawRois.slice(0, 6).map((r: any) => ({
+    label: String(r?.label ?? 'منطقة فحص'),
+    severity:
+      r?.severity === 'URGENT' || r?.severity === 'ATTENTION' ? r.severity : ('NORMAL' as const),
+    xPercent: Math.max(10, Math.min(90, Math.round(Number(r?.xPercent) || 50))),
+    yPercent: Math.max(10, Math.min(90, Math.round(Number(r?.yPercent) || 50))),
+    clinicalNote: String(r?.clinicalNote ?? ''),
+  }));
+
+  if (params.saveRoiAnnotations && targetImage && normalizedRois.length > 0) {
+    await db.insert(imagingAnnotations).values(
+      normalizedRois.map((roi) => ({
+        tenantId: params.tenantId,
+        imageId: targetImage!.id,
+        authorType: 'AI_PRELIMINARY',
+        label: roi.label,
+        annotationType: 'POINT',
+        coordinatesJson: {
+          xPercent: roi.xPercent,
+          yPercent: roi.yPercent,
+          severity: roi.severity,
+        },
+        notes: roi.clinicalNote,
+        createdByUserId: params.ctx.userId,
+      })),
+    );
+  }
+
+  const [savedReq] = await db
+    .insert(aiRequests)
+    .values({
+      tenantId: params.tenantId,
+      userId: params.ctx.userId,
+      patientId: params.patientId,
+      medicalSpecialtyId: specialtyRow.id,
+      studyId: targetStudy.id,
+      modelVersionId: resolved.version.id,
+      workflowType: 'SPECIALTY_IMAGING_AI_READER',
+      inputSummaryJson: {
+        specialtyCode: params.specialtyCode,
+        modality: targetStudy.modality,
+        bodyRegion: targetStudy.bodyRegion,
+      },
+      inputQualityPassed: targetStudy.qualityStatus !== 'REJECTED',
+      consentVerified: true,
+      status: 'COMPLETED',
+      latencyMs: providerRes.latencyMs,
+    })
+    .returning();
+
+  const structuredPayload = {
+    ...out,
+    roiHighlights: normalizedRois,
+  };
+
+  const [savedResult] = await db
+    .insert(aiResults)
+    .values({
+      tenantId: params.tenantId,
+      aiRequestId: savedReq.id,
+      resultType: 'SPECIALTY_IMAGING_AI_READ',
+      structuredOutputJson: structuredPayload,
+      summaryText: String(out.preliminaryImpression ?? ''),
+      basisOfRecommendation: `فحص بصري متعدد الوسائط (${targetStudy.modality} - ${targetStudy.bodyRegion}) لتخصص ${specialtyRow.nameAr}.`,
+      missingInformationJson: ['اعتماد وتوقيع الطبيب المختص بعد المعاينة السريرية المباشرة للصورة الأصلية'],
+      uncertaintyNotes: String(out.uncertaintyDisclaimer ?? ''),
+      confidenceScore: String(conf.normalizedScore),
+      reviewStatus: 'AI_SUGGESTION_PENDING',
+      isPreliminary: true,
+    })
+    .returning();
+
+  await db.insert(clinicalRecommendations).values({
+    tenantId: params.tenantId,
+    aiResultId: savedResult.id,
+    patientId: params.patientId,
+    medicalSpecialtyId: specialtyRow.id,
+    title: `قراءة استرشادية للأشعة (${targetStudy.modality}) — ${specialtyRow.nameAr}`,
+    recommendationText: String(out.preliminaryImpression ?? ''),
+    basisOfRecommendation: String(out.technicalQualityAssessment ?? ''),
+    uncertaintyLevel: conf.band,
+    missingInfoText: 'بانتظار مراجعة واعتماد الطبيب المختص',
+    reviewStatus: 'AI_SUGGESTION',
+  });
+
+  await db.insert(aiAuditLogs).values({
+    tenantId: params.tenantId,
+    userId: params.ctx.userId,
+    patientId: params.patientId,
+    aiRequestId: savedReq.id,
+    specialtyCode: params.specialtyCode,
+    action: 'SPECIALTY_IMAGING_AI_READ_COMPLETED',
+    modelProvider: providerRes.providerCode,
+    modelVersion: resolved.version.versionTag,
+    safetyCheckStatus: 'PASSED_ASSISTIVE_PHYSICIAN_IN_LOOP',
+    metadataJson: {
+      studyId: targetStudy.id,
+      modality: targetStudy.modality,
+      roiCount: normalizedRois.length,
+    },
+    ipAddress: params.ipAddress ?? null,
+  });
+
+  const signedStream = targetImage
+    ? issueSignedMedicalImageToken({
+        tenantId: params.tenantId,
+        imageId: targetImage.id,
+        patientId: params.patientId,
+        ttlSeconds: 600,
+      })
+    : null;
+
+  return {
+    aiRequest: savedReq,
+    aiResult: savedResult,
+    study: targetStudy,
+    signedStreamUrl: signedStream ? `/api/imaging/stream/${signedStream.token}` : null,
+    confidence: conf,
+    imagingAnalysis: {
+      technicalQualityAssessment: String(out.technicalQualityAssessment ?? ''),
+      anatomicalFindings: Array.isArray(out.anatomicalFindings) ? out.anatomicalFindings : [],
+      roiHighlights: normalizedRois,
+      preliminaryImpression: String(out.preliminaryImpression ?? ''),
+      differentialDiagnoses: Array.isArray(out.differentialDiagnoses)
+        ? out.differentialDiagnoses
+        : [],
+      recommendedNextSteps: Array.isArray(out.recommendedNextSteps) ? out.recommendedNextSteps : [],
+      uncertaintyDisclaimer: String(out.uncertaintyDisclaimer ?? ''),
+    },
+  };
+}
+
+export async function executeSpecialtyDiagnosisAndPrescriptionAi(params: {
+  tenantId: number;
+  ctx: AuthContext;
+  patientId: number;
+  specialtyCode: MedicalSpecialtyCode;
+  chiefComplaint: string;
+  clinicalFindings: string;
+  measurementsSummary?: string;
+  numericContext?: {
+    weightKg?: number | null;
+    ageYears?: number | null;
+    creatinineMgDl?: number | null;
+    potassiumMeqL?: number | null;
+    iopMaxMmHg?: number | null;
+    qtcMs?: number | null;
+    isPregnant?: boolean | null;
+  };
+  language: 'ar' | 'en';
+  ipAddress?: string | null;
+}) {
+  const [specialtyRow] = await db
+    .select()
+    .from(medicalSpecialties)
+    .where(eq(medicalSpecialties.code, params.specialtyCode))
+    .limit(1);
+
+  if (!specialtyRow) {
+    throw new Error('التخصص الطبي المحدد غير موجود في السجل.');
+  }
+
+  const [patientRow] = await db
+    .select()
+    .from(patients)
+    .where(and(eq(patients.id, params.patientId), eq(patients.tenantId, params.tenantId)))
+    .limit(1);
+
+  if (!patientRow) {
+    throw new Error('ملف المريض غير موجود في هذه العيادة.');
+  }
+
+  const [allergyRows, clinicMedsRows, invRows] = await Promise.all([
+    db
+      .select()
+      .from(patientAllergies)
+      .where(
+        and(
+          eq(patientAllergies.patientId, patientRow.id),
+          eq(patientAllergies.tenantId, params.tenantId),
+        ),
+      ),
+    db
+      .select()
+      .from(medications)
+      .where(and(eq(medications.tenantId, params.tenantId), eq(medications.isActive, true)))
+      .limit(80),
+    db.select().from(inventory).where(eq(inventory.tenantId, params.tenantId)),
+  ]);
+
+  const stockByMedId = new Map<number, number>();
+  for (const b of invRows) {
+    stockByMedId.set(b.medicationId, (stockByMedId.get(b.medicationId) ?? 0) + b.quantityAvailable);
+  }
+
+  const clinicCatalog = clinicMedsRows.map((m) => ({
+    id: m.id,
+    name: m.name,
+    activeIngredient: m.activeIngredient,
+    concentration: m.concentration,
+    quantityAvailable: stockByMedId.get(m.id) ?? 0,
+  }));
+
+  const profile = getSpecialtyAiSuiteProfile(params.specialtyCode);
+  const modelCode = selectSpecialtyCopilotModelCode(params.specialtyCode);
+  const resolved =
+    (await resolveGovernedModelAndVersion(modelCode)) ??
+    (await resolveGovernedModelAndVersion('HAKEEM_CLINICAL_COPILOT_GEMINI'));
+
+  if (!resolved) {
+    throw new Error('نموذج المساعد السريري غير متاح في سجل الحوكمة.');
+  }
+
+  const { sanitizedContextText, evidenceSeeds } = await buildSanitizedSpecialtyClinicalContext({
+    tenantId: params.tenantId,
+    patientId: params.patientId,
+    specialtyCode: params.specialtyCode,
+  });
+
+  const knownAllergiesList = allergyRows.map((a) => `${a.allergen} (${a.severity})`);
+  const chronicList = patientRow.chronicDiseases
+    ? patientRow.chronicDiseases
+        .split(/[،,|;\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+  const currentMedsList = patientRow.currentMedications
+    ? patientRow.currentMedications
+        .split(/[،,|;\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+
+  const computedPatientAge = calculateAge(patientRow.dateOfBirth);
+  const clinicFormularyHint =
+    clinicCatalog.length > 0
+      ? `الأدوية المتوفرة حالياً في صيدلية العيادة (استخدم منها فقط ما يناسب الحالة سريرياً ولا يتعارض مع الحساسيات، أو اقترح الدواء العلمي الأنسب): ${clinicCatalog
+          .slice(0, 25)
+          .map((c) => `${c.name} (${c.activeIngredient})`)
+          .join(' | ')}`
+      : 'لا توجد قائمة صيدلية مقيدة؛ اقترح الأدوية العلمية القياسية الأنسب للتخصص.';
+
+  const langRule =
+    params.language === 'en'
+      ? 'Respond in clear clinical English.'
+      : 'اكتب جميع التشخيصات، المبررات، الفحوصات، وتعليمات الأدوية باللغة العربية السريرية الدقيقة مع كتابة اسم الدواء العلمي/التجاري وأكواد ICD-10 بوضوح.';
+
+  const adapter = PROVIDER_ADAPTERS.GOOGLE_GEMINI;
+  const providerRes = await adapter.executeStructuredJson(resolved.version.providerModelId, {
+    systemInstruction: `أنت محرك دعم القرار السريري واقتراح التشخيص والأدوية في HAKEEM AI لتخصص (${specialtyRow.nameAr} / ${specialtyRow.nameEn}).
+قواعد السلامة السريرية الصارمة:
+1) جميع مخرجاتك مسودة استرشادية للطبيب المعالج (Preliminary Clinical Decision Support) تتطلب المراجعة والتوقيع البشري قبل الاعتماد.
+2) التزم بدليل السلامة الدوائية للتخصص: ${profile.prescriptionGuidanceAr}
+3) راجع بدقة حساسيات المريض المسجلة (${knownAllergiesList.join('، ') || 'لا توجد حساسية مسجلة'}) والأمراض المزمنة والأدوية الحالية لتجنب أي دواء متعارض تماماً.
+4) اقترح تشخيصاً أولياً مرجحاً مع كود ICD-10 دقيق، و2 إلى 4 تشخيصات تفريقية مرتبة، وعلامات الخطورة (Red Flags)، والفحوصات التأكيدية، ومن 1 إلى 4 أدوية علاجية مناسبة بجرعات وتكرار ومدة واضحة.
+${langRule}`,
+    promptText: `التخصص الطبي: ${specialtyRow.nameAr} (${params.specialtyCode})
+الشكوى الرئيسية للمريض: ${params.chiefComplaint}
+موجودات الفحص السريري: ${params.clinicalFindings}
+القياسات والمؤشرات التخصصية الحالية: ${params.measurementsSummary || 'حسب السجل المرفق'}
+
+${clinicFormularyHint}
+
+السجل السريري المجرد من بيانات الهوية الشخصية:
+${sanitizedContextText}`,
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        primaryDiagnosis: {
+          type: 'object',
+          properties: {
+            diagnosisText: { type: 'string' },
+            icd10Code: { type: 'string' },
+            confidenceScore: { type: 'number' },
+            clinicalReasoning: { type: 'string' },
+          },
+          required: ['diagnosisText', 'icd10Code', 'confidenceScore', 'clinicalReasoning'],
+        },
+        differentialDiagnoses: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              diagnosisText: { type: 'string' },
+              icd10Code: { type: 'string' },
+              likelihood: { type: 'string', enum: ['HIGH', 'MODERATE', 'LOW'] },
+              distinguishingFeatures: { type: 'string' },
+              confirmatoryTests: { type: 'string' },
+            },
+            required: [
+              'diagnosisText',
+              'icd10Code',
+              'likelihood',
+              'distinguishingFeatures',
+              'confirmatoryTests',
+            ],
+          },
+        },
+        redFlags: {
+          type: 'array',
+          items: { type: 'string' },
+        },
+        suggestedMedications: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              drugName: { type: 'string' },
+              genericName: { type: 'string' },
+              dosage: { type: 'string' },
+              frequency: { type: 'string' },
+              duration: { type: 'string' },
+              route: { type: 'string' },
+              indication: { type: 'string' },
+              precautions: { type: 'string' },
+            },
+            required: [
+              'drugName',
+              'genericName',
+              'dosage',
+              'frequency',
+              'duration',
+              'route',
+              'indication',
+              'precautions',
+            ],
+          },
+        },
+        recommendedInvestigations: {
+          type: 'array',
+          items: { type: 'string' },
+        },
+        nonPharmacologicalPlan: {
+          type: 'array',
+          items: { type: 'string' },
+        },
+        followUpSchedule: { type: 'string' },
+        uncertaintyDisclaimer: { type: 'string' },
+      },
+      required: [
+        'primaryDiagnosis',
+        'differentialDiagnoses',
+        'redFlags',
+        'suggestedMedications',
+        'recommendedInvestigations',
+        'nonPharmacologicalPlan',
+        'followUpSchedule',
+        'uncertaintyDisclaimer',
+      ],
+    },
+  });
+
+  const out = providerRes.parsedJson as Record<string, any>;
+  const primaryDiag = out.primaryDiagnosis ?? {
+    diagnosisText: '',
+    icd10Code: '',
+    confidenceScore: 0.78,
+    clinicalReasoning: '',
+  };
+
+  const rawMeds: ProposedAiMedicationDraft[] = Array.isArray(out.suggestedMedications)
+    ? out.suggestedMedications.slice(0, 6).map((m: any) => ({
+        drugName: String(m?.drugName ?? ''),
+        genericName: String(m?.genericName ?? ''),
+        dosage: String(m?.dosage ?? ''),
+        frequency: String(m?.frequency ?? ''),
+        duration: String(m?.duration ?? ''),
+        route: String(m?.route ?? 'عن طريق الفم'),
+        indication: String(m?.indication ?? ''),
+        precautions: String(m?.precautions ?? ''),
+      }))
+    : [];
+
+  // Deterministic Server-Side Drug Safety Cross-Check & Clinic Stock Match
+  const safetyEval = evaluateSpecialtyMedicationSafety({
+    specialtyCode: params.specialtyCode,
+    medications: rawMeds,
+    knownAllergies: knownAllergiesList,
+    chronicConditions: chronicList,
+    currentMedications: currentMedsList,
+    patientAgeYears: params.numericContext?.ageYears ?? computedPatientAge,
+    patientGender: patientRow.gender,
+    isPregnant: Boolean(params.numericContext?.isPregnant),
+    pediatricWeightKg: params.numericContext?.weightKg ?? null,
+    creatinineMgDl: params.numericContext?.creatinineMgDl ?? null,
+    potassiumMeqL: params.numericContext?.potassiumMeqL ?? null,
+    iopMaxMmHg: params.numericContext?.iopMaxMmHg ?? null,
+    qtcMs: params.numericContext?.qtcMs ?? null,
+    clinicCatalog,
+  });
+
+  const conf = classifyConfidenceAndUncertainty(
+    Number(primaryDiag.confidenceScore ?? 0.8),
+    resolved.version.confidenceThreshold,
+  );
+
+  const [savedReq] = await db
+    .insert(aiRequests)
+    .values({
+      tenantId: params.tenantId,
+      userId: params.ctx.userId,
+      patientId: params.patientId,
+      medicalSpecialtyId: specialtyRow.id,
+      modelVersionId: resolved.version.id,
+      workflowType: 'SPECIALTY_DIAGNOSIS_AND_RX_AI',
+      inputSummaryJson: {
+        specialtyCode: params.specialtyCode,
+        chiefComplaintPreview: params.chiefComplaint.slice(0, 120),
+        allergiesCheckedCount: knownAllergiesList.length,
+      },
+      inputQualityPassed: true,
+      consentVerified: true,
+      status: 'COMPLETED',
+      latencyMs: providerRes.latencyMs,
+    })
+    .returning();
+
+  const structuredPayload = {
+    primaryDiagnosis: {
+      diagnosisText: String(primaryDiag.diagnosisText ?? ''),
+      icd10Code: String(primaryDiag.icd10Code ?? ''),
+      confidenceScore: conf.normalizedScore,
+      clinicalReasoning: String(primaryDiag.clinicalReasoning ?? ''),
+    },
+    differentialDiagnoses: Array.isArray(out.differentialDiagnoses)
+      ? out.differentialDiagnoses
+      : [],
+    redFlags: Array.isArray(out.redFlags) ? out.redFlags : [],
+    suggestedMedications: safetyEval.enrichedMedications,
+    hasCriticalContraindication: safetyEval.hasCriticalContraindication,
+    totalSafetyAlertsCount: safetyEval.totalSafetyAlertsCount,
+    recommendedInvestigations: Array.isArray(out.recommendedInvestigations)
+      ? out.recommendedInvestigations
+      : [],
+    nonPharmacologicalPlan: Array.isArray(out.nonPharmacologicalPlan)
+      ? out.nonPharmacologicalPlan
+      : [],
+    followUpSchedule: String(out.followUpSchedule ?? ''),
+    uncertaintyDisclaimer: String(out.uncertaintyDisclaimer ?? ''),
+  };
+
+  const summaryLine = `${structuredPayload.primaryDiagnosis.diagnosisText} (${structuredPayload.primaryDiagnosis.icd10Code}) — ${structuredPayload.primaryDiagnosis.clinicalReasoning}`;
+
+  const [savedResult] = await db
+    .insert(aiResults)
+    .values({
+      tenantId: params.tenantId,
+      aiRequestId: savedReq.id,
+      resultType: 'SPECIALTY_DIAGNOSIS_AND_RX',
+      structuredOutputJson: structuredPayload,
+      summaryText: summaryLine,
+      basisOfRecommendation: structuredPayload.primaryDiagnosis.clinicalReasoning,
+      missingInformationJson: structuredPayload.recommendedInvestigations,
+      uncertaintyNotes: structuredPayload.uncertaintyDisclaimer,
+      confidenceScore: String(conf.normalizedScore),
+      reviewStatus: 'AI_SUGGESTION_PENDING',
+      isPreliminary: true,
+    })
+    .returning();
+
+  const [savedRec] = await db
+    .insert(clinicalRecommendations)
+    .values({
+      tenantId: params.tenantId,
+      aiResultId: savedResult.id,
+      patientId: params.patientId,
+      medicalSpecialtyId: specialtyRow.id,
+      title: `تشخيص وخطة دوائية مقترحة (${specialtyRow.nameAr}): ${structuredPayload.primaryDiagnosis.diagnosisText}`,
+      recommendationText: summaryLine,
+      basisOfRecommendation: structuredPayload.primaryDiagnosis.clinicalReasoning,
+      uncertaintyLevel: conf.band,
+      missingInfoText:
+        structuredPayload.recommendedInvestigations.slice(0, 3).join(' · ') || null,
+      reviewStatus: 'AI_SUGGESTION',
+    })
+    .returning();
+
+  if (evidenceSeeds.length > 0) {
+    await db.insert(clinicalEvidence).values(
+      evidenceSeeds.map((ev) => ({
+        tenantId: params.tenantId,
+        recommendationId: savedRec.id,
+        sourceType: ev.sourceType,
+        sourceReference: ev.sourceReference,
+        evidenceExcerpt: ev.evidenceExcerpt,
+      })),
+    );
+  }
+
+  await db.insert(aiAuditLogs).values({
+    tenantId: params.tenantId,
+    userId: params.ctx.userId,
+    patientId: params.patientId,
+    aiRequestId: savedReq.id,
+    specialtyCode: params.specialtyCode,
+    action: 'SPECIALTY_DIAGNOSIS_AND_RX_GENERATED',
+    modelProvider: providerRes.providerCode,
+    modelVersion: resolved.version.versionTag,
+    safetyCheckStatus: safetyEval.hasCriticalContraindication
+      ? 'FLAGGED_MEDICATION_SAFETY_ALERT'
+      : 'PASSED_MEDICATION_GUARDRAILS',
+    metadataJson: {
+      medicationsCount: safetyEval.enrichedMedications.length,
+      safetyAlertsCount: safetyEval.totalSafetyAlertsCount,
+    },
+    ipAddress: params.ipAddress ?? null,
+  });
+
+  return {
+    aiRequest: savedReq,
+    aiResult: savedResult,
+    recommendationId: savedRec.id,
+    confidence: conf,
+    patientSafetyContext: {
+      ageYears: computedPatientAge,
+      gender: patientRow.gender,
+      knownAllergies: knownAllergiesList,
+      chronicConditions: chronicList,
+      currentMedications: currentMedsList,
+    },
+    clinicalPlan: structuredPayload,
+  };
+}
+
+export async function approveSpecialtyAiDraftToEmrAndPrescription(params: {
+  tenantId: number;
+  ctx: AuthContext;
+  patientId: number;
+  doctorId: number;
+  specialtyCode: MedicalSpecialtyCode;
+  aiResultId?: number | null;
+  chiefComplaint: string;
+  clinicalExamination: string;
+  diagnosisCode: string;
+  diagnosisText: string;
+  clinicalAssessment?: string;
+  treatmentPlanText: string;
+  generalPrescriptionInstructions?: string;
+  selectedMedications: Array<{
+    medicationId?: number | null;
+    drugName: string;
+    genericName?: string;
+    concentration?: string | null;
+    dosage: string;
+    frequency: string;
+    duration: string;
+    route: string;
+    instructions?: string;
+  }>;
+  physicianOverrideNote?: string;
+  isPregnant?: boolean;
+  pediatricWeightKg?: number | null;
+  ipAddress?: string | null;
+}) {
+  const [specialtyRow] = await db
+    .select()
+    .from(medicalSpecialties)
+    .where(eq(medicalSpecialties.code, params.specialtyCode))
+    .limit(1);
+
+  if (!specialtyRow) {
+    throw new Error('التخصص الطبي المحدد غير موجود.');
+  }
+
+  const [patientRow] = await db
+    .select()
+    .from(patients)
+    .where(and(eq(patients.id, params.patientId), eq(patients.tenantId, params.tenantId)))
+    .limit(1);
+
+  if (!patientRow) {
+    throw new Error('ملف المريض غير موجود في هذه العيادة.');
+  }
+
+  const allergyRows = await db
+    .select()
+    .from(patientAllergies)
+    .where(
+      and(
+        eq(patientAllergies.patientId, patientRow.id),
+        eq(patientAllergies.tenantId, params.tenantId),
+      ),
+    );
+
+  // Server-Side Mandatory Re-Verification of Drug Safety Before Creating Official Prescription
+  if (params.selectedMedications.length > 0) {
+    const knownAllergiesList = allergyRows.map((a) => `${a.allergen} (${a.severity})`);
+    const chronicList = patientRow.chronicDiseases
+      ? patientRow.chronicDiseases
+          .split(/[،,|;\n]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    const currentMedsList = patientRow.currentMedications
+      ? patientRow.currentMedications
+          .split(/[،,|;\n]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+
+    const safetyRecheck = evaluateSpecialtyMedicationSafety({
+      specialtyCode: params.specialtyCode,
+      medications: params.selectedMedications.map((m) => ({
+        drugName: m.drugName,
+        genericName: m.genericName ?? '',
+        dosage: m.dosage,
+        frequency: m.frequency,
+        duration: m.duration,
+        route: m.route,
+        indication: params.diagnosisText,
+      })),
+      knownAllergies: knownAllergiesList,
+      chronicConditions: chronicList,
+      currentMedications: currentMedsList,
+      patientAgeYears: calculateAge(patientRow.dateOfBirth),
+      patientGender: patientRow.gender,
+      isPregnant: Boolean(params.isPregnant),
+      pediatricWeightKg: params.pediatricWeightKg ?? null,
+    });
+
+    if (
+      safetyRecheck.hasCriticalContraindication &&
+      (!params.physicianOverrideNote || params.physicianOverrideNote.trim().length < 8)
+    ) {
+      const blockedItem = safetyRecheck.enrichedMedications.find(
+        (m) => m.safetyStatus === 'CRITICAL_BLOCKED',
+      );
+      throw new Error(
+        blockedItem?.safetyAlerts[0]?.warningAr ??
+          'تم حجب إصدار الروشتة لوجود تعارض دوائي حرج مع حساسية المريض أو الحمل أو عمر الطفل. يرجى إزالة الدواء المتعارض أو تدوين مبرر التجاوز الطبي.',
+      );
+    }
+  }
+
+  const txResult = await db.transaction(async (tx) => {
+    // 1. Create Medical Visit
+    const [visit] = await tx
+      .insert(medicalVisits)
+      .values({
+        tenantId: params.tenantId,
+        patientId: params.patientId,
+        doctorId: params.doctorId,
+        chiefComplaint: params.chiefComplaint,
+        status: 'COMPLETED',
+        createdByUserId: params.ctx.userId,
+      })
+      .returning();
+
+    // 2. Create Unified EMR Record
+    await tx.insert(medicalRecords).values({
+      tenantId: params.tenantId,
+      visitId: visit.id,
+      patientId: params.patientId,
+      doctorId: params.doctorId,
+      chiefComplaint: params.chiefComplaint,
+      clinicalExamination: params.clinicalExamination,
+      treatmentPlan: params.treatmentPlanText,
+      medicalNotes: params.clinicalAssessment ?? null,
+      followUpNotes: params.physicianOverrideNote?.trim() || null,
+      changeHistoryJson: [
+        {
+          editedBy: params.ctx.fullName,
+          editedAt: new Date().toISOString(),
+          summary: `اعتماد تشخيص وروشتة تخصصية (${specialtyRow.nameAr}) من استوديو الذكاء السريري`,
+        },
+      ],
+      lastEditedByUserId: params.ctx.userId,
+    });
+
+    // 3. Create ICD-10 Primary Diagnosis
+    const [diag] = await tx
+      .insert(diagnoses)
+      .values({
+        tenantId: params.tenantId,
+        visitId: visit.id,
+        patientId: params.patientId,
+        icdCode: params.diagnosisCode || null,
+        diagnosisText: params.diagnosisText,
+        diagnosisType: 'PRIMARY',
+      })
+      .returning();
+
+    // 4. Create Approved Specialty Examination Record
+    const [specExam] = await tx
+      .insert(specialtyExaminations)
+      .values({
+        tenantId: params.tenantId,
+        medicalSpecialtyId: specialtyRow.id,
+        patientId: params.patientId,
+        doctorId: params.doctorId,
+        visitId: visit.id,
+        encounterStatus: 'DOCTOR_APPROVED',
+        chiefComplaint: params.chiefComplaint,
+        clinicalExamination: params.clinicalExamination,
+        clinicalAssessment: params.clinicalAssessment ?? null,
+        diagnosisCode: params.diagnosisCode || null,
+        diagnosisText: params.diagnosisText,
+        treatmentPlan: params.treatmentPlanText,
+        clinicalNotes: params.physicianOverrideNote?.trim() || null,
+        reportSummaryAr: `${specialtyRow.nameAr}: ${params.diagnosisText} (${params.diagnosisCode || 'ICD-10'})`,
+        createdByUserId: params.ctx.userId,
+        approvedByDoctorId: params.doctorId,
+        approvedAt: new Date(),
+      })
+      .returning();
+
+    // 5. Issue Official Prescription & Items if medications were selected by the doctor
+    let createdPrescription: typeof prescriptions.$inferSelect | null = null;
+    if (params.selectedMedications.length > 0) {
+      const [rx] = await tx
+        .insert(prescriptions)
+        .values({
+          tenantId: params.tenantId,
+          visitId: visit.id,
+          patientId: params.patientId,
+          doctorId: params.doctorId,
+          status: 'ISSUED',
+          generalInstructions:
+            params.generalPrescriptionInstructions?.trim() || params.treatmentPlanText,
+        })
+        .returning();
+
+      let validMedIds = new Set<number>();
+      const candidateIds = params.selectedMedications
+        .map((m) => m.medicationId)
+        .filter((id): id is number => typeof id === 'number' && id > 0);
+      if (candidateIds.length > 0) {
+        const tenantMeds = await tx
+          .select({ id: medications.id })
+          .from(medications)
+          .where(eq(medications.tenantId, params.tenantId));
+        validMedIds = new Set(tenantMeds.map((m) => m.id));
+      }
+
+      await tx.insert(prescriptionItems).values(
+        params.selectedMedications.map((m) => ({
+          tenantId: params.tenantId,
+          prescriptionId: rx.id,
+          medicationId:
+            m.medicationId && validMedIds.has(m.medicationId) ? m.medicationId : null,
+          medicationName: m.drugName,
+          activeIngredient: m.genericName || null,
+          concentration: m.concentration || null,
+          dosage: m.dosage,
+          frequency: m.frequency,
+          duration: m.duration,
+          route: m.route || 'عن طريق الفم',
+          instructions: m.instructions || null,
+          quantityToDispense: 1,
+        })),
+      );
+
+      createdPrescription = rx;
+    }
+
+    // 6. Record Doctor Approval
+    await tx.insert(doctorApprovals).values({
+      tenantId: params.tenantId,
+      patientId: params.patientId,
+      doctorId: params.doctorId,
+      entityType: 'SPECIALTY_EXAMINATION',
+      entityId: specExam.id,
+      approvalStatus: 'APPROVED',
+      clinicalAttestation: `اعتماد الطبيب للتشخيص التخصصي (${params.diagnosisText})${
+        createdPrescription ? ` وإصدار الروشتة #${createdPrescription.id}` : ''
+      }.`,
+    });
+
+    return {
+      visit,
+      diagnosis: diag,
+      specialtyExamination: specExam,
+      prescription: createdPrescription,
+    };
+  });
+
+  if (params.aiResultId) {
+    await reviewAiResultByPhysician({
+      tenantId: params.tenantId,
+      ctx: params.ctx,
+      aiResultId: params.aiResultId,
+      decision: 'APPROVED',
+      reviewNotes: `تم الاعتماد وحفظ الفحص التخصصي #${txResult.specialtyExamination.id}${
+        txResult.prescription ? ` وإصدار الروشتة الطبية #${txResult.prescription.id}` : ''
+      }.`,
+      doctorId: params.doctorId,
+      ipAddress: params.ipAddress ?? null,
+    });
+  }
+
+  return txResult;
+}
+

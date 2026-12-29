@@ -393,7 +393,11 @@ export const MEDICAL_SPECIALTY_REGISTRY: readonly SpecialtyDescriptor[] = [
         placeholderAr: 'البطن لين غير مؤلم، لا توجد ضخامة حشوية...',
       },
     ],
-    aiCapabilities: ['تحليل اتجاهات التحاليل المخبرية المزمنة', 'ملخص المتابعة السريرية متعددة الزيارات'],
+    aiCapabilities: [
+      'قراءة وفحص أشعة الصدر وسونار البطن بالذكاء الاصطناعي',
+      'التشخيص التفريقي الباطني الذكي مع أكواد ICD-10 وعلامات الخطورة',
+      'اقتراح الأدوية وفحص وظائف الكلى والتعارضات الدوائية تلقائياً',
+    ],
     defaultTemplates: [
       {
         code: 'INT_DM_HTN_FOLLOWUP',
@@ -524,7 +528,11 @@ export const MEDICAL_SPECIALTY_REGISTRY: readonly SpecialtyDescriptor[] = [
         type: 'boolean',
       },
     ],
-    aiCapabilities: ['توثيق ومقارنة تطور الآفات الجلدية عبر الزمن', 'مساعد توصيف الديرموسكوب بإشراف الطبيب'],
+    aiCapabilities: [
+      'قراءة وفحص صور الديرموسكوب والآفات الجلدية بالذكاء الاصطناعي',
+      'التشخيص التفريقي الجلدي وتقييم معايير ABCDE وFitzpatrick',
+      'اقتراح العلاجات الموضعية والجهازية وفحص موانع الحمل والتداخلات',
+    ],
     defaultTemplates: [
       {
         code: 'DERM_ECZEMA_FLARE',
@@ -656,7 +664,11 @@ export const MEDICAL_SPECIALTY_REGISTRY: readonly SpecialtyDescriptor[] = [
         ],
       },
     ],
-    aiCapabilities: ['تلخيص عوامل الخطورة القلبية الوعائية', 'تنظيم قراءات ECG و Echo بإشراف استشاري القلب'],
+    aiCapabilities: [
+      'قراءة شريط تخطيط القلب 12-Lead ECG وصور الإيكو بالذكاء الاصطناعي',
+      'التشخيص التفريقي القلبي وتقييم مخاطر الشرايين التاجية وNYHA',
+      'اقتراح البروتوكول الدوائي القلبي وفحص تطاول QTc وكهارل الدم',
+    ],
     defaultTemplates: [
       {
         code: 'CARD_HTN_ECG',
@@ -769,7 +781,11 @@ export const MEDICAL_SPECIALTY_REGISTRY: readonly SpecialtyDescriptor[] = [
         placeholderAr: 'الشبكية ملتصقة، اللطخة الصفراء سليمة، نسبة C/D 0.3...',
       },
     ],
-    aiCapabilities: ['تتبع ضغط العين وقاع العين لمرضى السكري والجلوكوما'],
+    aiCapabilities: [
+      'قراءة صور قاع العين Fundus ومقاطع OCT الشبكية بالذكاء الاصطناعي',
+      'التشخيص التفريقي لأمراض الشبكية والعصب البصري والجلوكوما',
+      'اقتراح القطرات العينية وفحص تعارضات الستيرويدات وحاصرات بيتا',
+    ],
     defaultTemplates: [
       {
         code: 'OPH_COMP_REFRACTION',
@@ -888,7 +904,11 @@ export const MEDICAL_SPECIALTY_REGISTRY: readonly SpecialtyDescriptor[] = [
         ],
       },
     ],
-    aiCapabilities: ['تتبع استجابة الألم والمدى الحركي، وتنظيم صور الأشعة العظمية'],
+    aiCapabilities: [
+      'قراءة أشعة العظام والمفاصل والرنين المغناطيسي MRI بالذكاء الاصطناعي',
+      'التشخيص التفريقي لإصابات المفاصل والكسور والانزلاق الغضروفي',
+      'اقتراح المسكنات ومضادات الالتهاب وبروتوكول التأهيل بأمان كلوي وهضمي',
+    ],
     defaultTemplates: [
       {
         code: 'ORTHO_KNEE_OA',
@@ -944,7 +964,7 @@ export const MEDICAL_SPECIALTY_REGISTRY: readonly SpecialtyDescriptor[] = [
     descriptionEn: 'Growth percentiles, vaccination tracking, pediatric nutrition, and acute childhood illness care.',
     defaultDurationMin: 20,
     defaultFee: '450',
-    supportsImaging: false,
+    supportsImaging: true,
     supportsVisualSimulation: false,
     sortOrder: 7,
     formSchema: [
@@ -1013,7 +1033,11 @@ export const MEDICAL_SPECIALTY_REGISTRY: readonly SpecialtyDescriptor[] = [
         ],
       },
     ],
-    aiCapabilities: ['حساب الجرعات المرتبطة بالوزن ومراجعة معالم النمو والتطعيمات'],
+    aiCapabilities: [
+      'قراءة أشعة صدر الأطفال والمجرى الهوائي وعمر العظم بالذكاء الاصطناعي',
+      'التشخيص التفريقي لأمراض الطفولة والحمى ومؤشرات النمو',
+      'اقتراح الأدوية وحساب الجرعات الوزنية (mg/kg) وحظر الأدوية الممنوعة للأطفال',
+    ],
     defaultTemplates: [
       {
         code: 'PEDS_WELL_CHILD',
@@ -1054,7 +1078,9 @@ export const MEDICAL_SPECIALTY_REGISTRY: readonly SpecialtyDescriptor[] = [
       code: 'PEDIATRICS',
       nameAr: 'طب الأطفال',
       nameEn: 'Pediatrics',
-      supportsImaging: false,
+      supportsImaging: true,
+      aiImagingToolAr: 'قراءة أشعة صدر الأطفال والمجرى الهوائي وعمر العظم AI',
+      aiImagingToolEn: 'Pediatric Chest & Bone-Age X-Ray AI Review',
     }),
   },
 
@@ -1124,7 +1150,11 @@ export const MEDICAL_SPECIALTY_REGISTRY: readonly SpecialtyDescriptor[] = [
         type: 'boolean',
       },
     ],
-    aiCapabilities: ['جدولة فحوصات الثلث التوليدي ومتابعة المؤشرات الحيوية للحمل'],
+    aiCapabilities: [
+      'قراءة سونار الحمل والقياسات الجنينية وسونار الحوض بالذكاء الاصطناعي',
+      'التشخيص التفريقي التوليدي والنسائي ومتابعة مخاطر الحمل',
+      'اقتراح الأدوية والمكملات الآمنة وحظر الأدوية المشوهة للأجنة تلقائياً',
+    ],
     defaultTemplates: [
       {
         code: 'OB_ANTENATAL_ROUTINE',
@@ -1235,7 +1265,11 @@ export const MEDICAL_SPECIALTY_REGISTRY: readonly SpecialtyDescriptor[] = [
         type: 'boolean',
       },
     ],
-    aiCapabilities: ['صياغة تقارير الأشعة المهيكلية وتدقيق اكتمال الحقول بموافقة استشاري الأشعة'],
+    aiCapabilities: [
+      'القراءة المنهجية للأشعة السينية والمقطعية والرنين والسونار بالذكاء الاصطناعي',
+      'تحديد مناطق الاهتمام التشريحية ROI وصياغة الانطباع والتشخيص التفريقي',
+      'فحص سلامة الصبغة الوريدية ومعدل الترشيح الكبيبي eGFR قبل التصوير',
+    ],
     defaultTemplates: [
       {
         code: 'RAD_CHEST_PA',
@@ -1339,7 +1373,11 @@ export const MEDICAL_SPECIALTY_REGISTRY: readonly SpecialtyDescriptor[] = [
         ],
       },
     ],
-    aiCapabilities: ['تلخيص فحوصات الأنف والأذن ومتابعة التهاب الجيوب المزمن'],
+    aiCapabilities: [
+      'قراءة مقطعية الجيوب الأنفية وصور منظار الأذن والحنجرة بالذكاء الاصطناعي',
+      'التشخيص التفريقي لأمراض الأذن الوسطى والجيوب والبلعوم والسمع',
+      'اقتراح البخاخات والقطرات والمضادات الحيوية الآمنة مع فحص الحساسيات',
+    ],
     defaultTemplates: [
       {
         code: 'ENT_OTITIS_MEDIA',
@@ -1395,7 +1433,7 @@ export const MEDICAL_SPECIALTY_REGISTRY: readonly SpecialtyDescriptor[] = [
     descriptionEn: 'Rehabilitation protocols, MRC muscle grading, functional mobility tracking, and therapy sessions.',
     defaultDurationMin: 40,
     defaultFee: '450',
-    supportsImaging: false,
+    supportsImaging: true,
     supportsVisualSimulation: false,
     sortOrder: 11,
     formSchema: [
@@ -1445,7 +1483,11 @@ export const MEDICAL_SPECIALTY_REGISTRY: readonly SpecialtyDescriptor[] = [
         placeholderAr: 'مثال: علاج يدوي Manual Therapy + TENS + تمارين تقوية...',
       },
     ],
-    aiCapabilities: ['قياس تقدم التأهيل الحركي عبر الجلسات المتتالية'],
+    aiCapabilities: [
+      'مراجعة أشعة القوام والعمود الفقري والمفاصل لخطة التأهيل بالذكاء الاصطناعي',
+      'التقييم الوظيفي الحركي وتحديد موانع التحريك اليدوي وعلامات الخطورة',
+      'اقتراح برنامج جلسات التأهيل والوسائل العلاجية والمسكنات الموضعية الداعمة',
+    ],
     defaultTemplates: [
       {
         code: 'PHYSIO_LUMBAR_REHAB',
@@ -1486,7 +1528,9 @@ export const MEDICAL_SPECIALTY_REGISTRY: readonly SpecialtyDescriptor[] = [
       code: 'PHYSIOTHERAPY',
       nameAr: 'العلاج الطبيعي',
       nameEn: 'Physiotherapy',
-      supportsImaging: false,
+      supportsImaging: true,
+      aiImagingToolAr: 'مراجعة أشعة القوام والعمود الفقري والمفاصل لخطة التأهيل AI',
+      aiImagingToolEn: 'Postural Spine & Joint Imaging Review for Rehab AI',
     }),
   },
 
@@ -1559,7 +1603,11 @@ export const MEDICAL_SPECIALTY_REGISTRY: readonly SpecialtyDescriptor[] = [
         type: 'boolean',
       },
     ],
-    aiCapabilities: ['توثيق معايير السلامة والتشغيلات ومقارنة الصور قبل وبعد بموافقة المريض'],
+    aiCapabilities: [
+      'تحليل صور البشرة والتصبغات ومناطق الحقن والليزر بالذكاء الاصطناعي',
+      'تقييم ملائمة الإجراءات التجميلية غير الجراحية ونمط البشرة Fitzpatrick',
+      'اقتراح بروتوكول التحضير والعناية بعد الجلسات وفحص موانع الإيزوتريتينوين',
+    ],
     defaultTemplates: [
       {
         code: 'COSM_LASER_SESSION',
