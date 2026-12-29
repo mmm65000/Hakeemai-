@@ -1,25 +1,273 @@
 import React, { useState } from 'react';
-import { Building2, Lock, Mail, PlayCircle, ShieldCheck, Stethoscope, UserCheck } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  ChevronDown,
+  Lock,
+  Mail,
+  PlayCircle,
+  ShieldCheck,
+  Stethoscope,
+  Ticket,
+  UserCheck,
+} from 'lucide-react';
 import { apiFetch, setMemorySessionToken, signInWithGoogle } from '../lib/firebase';
-import type { AuthUserSummary, TenantSummary } from '../types/hakeem';
+import type {
+  AuthUserSummary,
+  MedicalSpecialtyCode,
+  TenantSummary,
+} from '../types/hakeem';
+import type { DentalSubMode } from './DentalSmileStudio';
+import { PWAInstallButton } from './PWAInstallButton';
+import type { ClinicPracticeMode } from '../utils/specialtyIsolationLogic';
+
+export interface PortalLaunchDestination {
+  section?: 'dashboard' | 'specialties' | 'ai';
+  specialtyCode?: MedicalSpecialtyCode;
+  dentalSubMode?: DentalSubMode;
+}
 
 interface AuthPortalProps {
-  onAuthenticated: (user: AuthUserSummary, tenant: TenantSummary | null) => void;
+  onAuthenticated: (
+    user: AuthUserSummary,
+    tenant: TenantSummary | null,
+    launchDestination?: PortalLaunchDestination,
+  ) => void;
+  onOpenPublicBooking: (clinicSlug?: string) => void;
   language: 'ar' | 'en';
   onToggleLanguage: () => void;
 }
 
-export function AuthPortal({ onAuthenticated, language, onToggleLanguage }: AuthPortalProps) {
+interface SpecialtyShowcaseItem {
+  code: MedicalSpecialtyCode;
+  nameAr: string;
+  nameEn: string;
+  summaryAr: string;
+  summaryEn: string;
+  clinicalToolsAr: string;
+  clinicalToolsEn: string;
+  calculatorsAr: string;
+  calculatorsEn: string;
+}
+
+const SPECIALTY_SHOWCASE: SpecialtyShowcaseItem[] = [
+  {
+    code: 'DENTISTRY',
+    nameAr: 'طب وجراحة الأسنان',
+    nameEn: 'Dentistry & Orthodontics',
+    summaryAr:
+      'منظومة متكاملة تشمل مخطط FDI التفاعلي لـ 32 سناً، تسعير المراحل العلاجية، تحليل أشعة البانوراما والـ CBCT، تصميم الابتسامة، ومحاكاة التقويم.',
+    summaryEn:
+      'Complete 32-tooth FDI interactive chart, multi-phase treatment costing, Panoramic/CBCT radiograph review, Smile Design, and Orthodontic simulation.',
+    clinicalToolsAr: 'مخطط FDI لـ 32 سناً · تسعير مرتبط بالمحاسبة · أرشيف صور أصلية محمية',
+    clinicalToolsEn: '32-Tooth FDI Chart · Linked Billing · Protected Original Archive',
+    calculatorsAr: 'تقدير مسافات IPR · مراحل التقويم · مقارنة قبل وبعد متعددة الزوايا',
+    calculatorsEn: 'IPR Spacing · Aligner Staging · Multi-Angle Before/After',
+  },
+  {
+    code: 'INTERNAL_MEDICINE',
+    nameAr: 'الباطنة العامة',
+    nameEn: 'Internal Medicine',
+    summaryAr:
+      'متابعة الأمراض المزمنة والضغط والسكري والغدد مع ربط نتائج التحاليل المخبرية بالخط الزمني الموحد للمريض وتنبيهات التداخلات الدوائية.',
+    summaryEn:
+      'Longitudinal chronic disease management for diabetes, hypertension, and endocrine disorders with integrated lab trends and drug-interaction checks.',
+    clinicalToolsAr: 'سجل SOAP سريري مهيكل · متابعة الأمراض المزمنة · مراجعة الأدوية المستمرة',
+    clinicalToolsEn: 'Structured SOAP EMR · Chronic Care Tracking · Active Medication Review',
+    calculatorsAr: 'معدل الترشيح الكبيبي eGFR · مؤشر كتلة الجسم BMI · تصنيف ضغط الدم',
+    calculatorsEn: 'CKD-EPI eGFR · BMI Classification · Blood Pressure Staging',
+  },
+  {
+    code: 'CARDIOLOGY',
+    nameAr: 'القلب والأوعية الدموية',
+    nameEn: 'Cardiology',
+    summaryAr:
+      'توثيق تخطيط القلب ECG، فحوصات الإيكو، الكسر القذفي، وتقييم مخاطر الجلطات والرجفان الأذيني مع تنبيهات فورية للقيم الحرجة.',
+    summaryEn:
+      'Structured ECG, echocardiogram ejection fraction tracking, and thromboembolic risk stratification with critical vital alerts.',
+    clinicalToolsAr: 'نموذج إيكو وتخطيط قلب · تتبع الدهون والإنزيمات القلبية · خطط مضادات التخثر',
+    clinicalToolsEn: 'ECG & Echo Templates · Cardiac Biomarkers · Anticoagulation Plans',
+    calculatorsAr: 'مقياس CHA₂DS₂-VASc · متوسط الضغط الشرياني MAP · تصنيف قصور القلب',
+    calculatorsEn: 'CHA₂DS₂-VASc Score · Mean Arterial Pressure · Heart Failure Class',
+  },
+  {
+    code: 'OPHTHALMOLOGY',
+    nameAr: 'طب وجراحة العيون',
+    nameEn: 'Ophthalmology',
+    summaryAr:
+      'تسجيل حدة الإبصار للعين اليمنى واليسرى OD/OS، ضغط العين IOP، قياسات الانكسار والنظارات، وفحص قاع العين والشبكية.',
+    summaryEn:
+      'Bilateral OD/OS visual acuity, intraocular pressure (IOP), refraction prescriptions, slit-lamp findings, and retinal fundus imaging review.',
+    clinicalToolsAr: 'قياسات الانكسار OD/OS · متابعة المياه الزرقاء · أرشيف صور الشبكية',
+    clinicalToolsEn: 'OD/OS Refraction · Glaucoma IOP Log · Fundus Imaging Archive',
+    calculatorsAr: 'المكافئ الكروي Spherical Equivalent · تنبيه ارتفاع ضغط العين IOP',
+    calculatorsEn: 'Spherical Equivalent · Elevated IOP Threshold Alert',
+  },
+  {
+    code: 'DERMATOLOGY',
+    nameAr: 'الجلدية والليزر',
+    nameEn: 'Dermatology',
+    summaryAr:
+      'توثيق الآفات الجلدية ومواقعها التشريحية، مقارنة الصور السريرية عبر الجلسات، وبروتوكولات العلاج الدوائي وجلسات الليزر.',
+    summaryEn:
+      'Anatomical lesion mapping, longitudinal dermatoscopic photo comparison across sessions, and laser energy parameter logs.',
+    clinicalToolsAr: 'خريطة الآفات الجلدية · مقارنة الجلسات · بروتوكولات الليزر والتقشير',
+    clinicalToolsEn: 'Lesion Mapping · Longitudinal Photo Compare · Laser Session Logs',
+    calculatorsAr: 'قاعدة ABCDE للتصبغات · تصنيف Fitzpatrick للبشرة',
+    calculatorsEn: 'ABCDE Lesion Rubric · Fitzpatrick Skin Phototype',
+  },
+  {
+    code: 'PEDIATRICS',
+    nameAr: 'طب الأطفال وحديثي الولادة',
+    nameEn: 'Pediatrics',
+    summaryAr:
+      'متابعة منحنيات النمو والوزن والطول ومحيط الرأس، جدول التطعيمات الأساسية، وحساب الجرعات الدوائية الدقيقة حسب وزن الطفل.',
+    summaryEn:
+      'Growth percentile tracking, immunization schedules, and weight-calibrated pediatric medication dosing.',
+    clinicalToolsAr: 'جدول التطعيمات · منحنيات النمو · وصفات الأطفال الموزونة',
+    clinicalToolsEn: 'Immunization Ledger · Growth Percentiles · Weight-Based Prescribing',
+    calculatorsAr: 'حاسبة الجرعات ملغ/كغ/يوم · تقييم الجفاف السريري',
+    calculatorsEn: 'mg/kg/day Dose Calculator · Clinical Dehydration Score',
+  },
+  {
+    code: 'OBGYN',
+    nameAr: 'النساء والتوليد',
+    nameEn: 'Obstetrics & Gynecology',
+    summaryAr:
+      'متابعة الحمل أسبوعاً بأسبوع، حساب عمر الحمل وموعد الولادة المتوقع، توثيق السونار، ومتابعة المؤشرات الحيوية للأم والجنين.',
+    summaryEn:
+      'Antenatal care tracking, gestational age and EDD calculation, fetal ultrasound biometrics, and maternal risk monitoring.',
+    clinicalToolsAr: 'سجل متابعة الحمل ANC · قياسات سونار الجنين · تنبيهات تسمم الحمل',
+    clinicalToolsEn: 'Antenatal Care Flow · Fetal Ultrasound Log · Preeclampsia Alerts',
+    calculatorsAr: 'عمر الحمل بالأسابيع والأيام · موعد الولادة المتوقع EDD',
+    calculatorsEn: 'Gestational Age (Weeks+Days) · Naegele EDD Calculator',
+  },
+  {
+    code: 'ORTHOPEDICS',
+    nameAr: 'جراحة العظام والمفاصل',
+    nameEn: 'Orthopedics',
+    summaryAr:
+      'تقييم مدى حركة المفاصل ROM، توثيق الكسور والإصابات الرياضية، مقارنة صور الأشعة السينية والرنين المغناطيسي قبل وبعد التدخل.',
+    summaryEn:
+      'Joint range-of-motion (ROM) assessment, fracture classification, and pre/post-intervention musculoskeletal X-ray & MRI comparison.',
+    clinicalToolsAr: 'فحص مدى الحركة ROM · متابعة التئام الكسور · خطط التأهيل الحركي',
+    clinicalToolsEn: 'Joint ROM Assessment · Fracture Healing Log · Rehab Protocols',
+    calculatorsAr: 'مؤشر الإعاقة الوظيفية · تقييم شدة الألم VAS',
+    calculatorsEn: 'Functional Mobility Index · VAS Pain Trajectory',
+  },
+  {
+    code: 'ENT',
+    nameAr: 'الأنف والأذن والحنجرة',
+    nameEn: 'ENT (Otolaryngology)',
+    summaryAr:
+      'توثيق فحوصات المنظار الأنفي والحنجري، تخطيط السمع وضغط الأذن الوسطى، ومتابعة التهابات الجيوب الأنفية المزمنة.',
+    summaryEn:
+      'Nasal and laryngeal endoscopy reports, pure-tone audiometry logging, tympanometry, and chronic sinusitis management.',
+    clinicalToolsAr: 'تقارير منظار الأنف والحنجرة · مخطط السمع · متابعة الدوار والطنين',
+    clinicalToolsEn: 'Endoscopy Findings · Audiogram Records · Vertigo & Tinnitus Log',
+    calculatorsAr: 'متوسط عتبة السمع النقي PTA · تصنيف التهاب اللوزتين',
+    calculatorsEn: 'Pure-Tone Average (PTA) · Centor Pharyngitis Score',
+  },
+  {
+    code: 'RADIOLOGY',
+    nameAr: 'الأشعة والتصوير التشخيصي',
+    nameEn: 'Diagnostic Radiology',
+    summaryAr:
+      'عارض تصوير طبي احترافي يدعم تحديد مناطق الاهتمام ROI، القياسات المساعدة، المقارنة الطولية للدراسات، وتقارير الأشعة المعتمدة.',
+    summaryEn:
+      'Dark-room diagnostic viewer with ROI annotations, brightness/contrast windowing, prior-study comparison, and signed radiology reports.',
+    clinicalToolsAr: 'عارض دراسات DICOM/X-Ray/CT/MRI · تحديد ROI · حفظ الأصل دون تعديل',
+    clinicalToolsEn: 'DICOM/X-Ray/CT/MRI Viewer · ROI Bounding Boxes · Immutable Originals',
+    calculatorsAr: 'فحص جودة ودقة الصورة تلقائياً · تتبع اعتماد الطبيب الاستشاري',
+    calculatorsEn: 'Automated Image Quality Check · Radiologist Sign-Off Audit',
+  },
+  {
+    code: 'PHYSIOTHERAPY',
+    nameAr: 'العلاج الطبيعي والتأهيل',
+    nameEn: 'Physiotherapy & Rehab',
+    summaryAr:
+      'بناء برامج التأهيل متعددة الجلسات، قياس تحسن القوة العضلية ومدى الحركة من جلسة لأخرى، وجدولة باقات العلاج الطبيعي.',
+    summaryEn:
+      'Multi-session rehabilitation plans, muscle strength grading, goniometric ROM progress charts, and therapy package billing.',
+    clinicalToolsAr: 'خطط جلسات التأهيل · قياس القوة العضلية 0–5 · تتبع التقدم الحركي',
+    clinicalToolsEn: 'Multi-Session Rehab Plans · Manual Muscle Testing · Progress Graphs',
+    calculatorsAr: 'نسبة التحسن الوظيفي عبر الجلسات · مقياس التوازن الحركي',
+    calculatorsEn: 'Session Recovery Delta · Functional Balance Rubric',
+  },
+  {
+    code: 'COSMETIC_MEDICINE',
+    nameAr: 'الطب التجميلي غير الجراحي',
+    nameEn: 'Aesthetic & Cosmetic Medicine',
+    summaryAr:
+      'توثيق مواقع الحقن والكميات وأرقام التشغيلات، نماذج الموافقة المستنيرة للمريض، وأرشيف مقارنة الصور المحمية قبل وبعد الإجراء.',
+    summaryEn:
+      'Injection zone & vial batch tracking, digital informed consent verification, and governed Before/After aesthetic documentation.',
+    clinicalToolsAr: 'تتبع الوحدات وأرقام التشغيلات · موافقة المريض المستنيرة · أرشيف قبل/بعد',
+    clinicalToolsEn: 'Unit & Batch Lot Tracking · Informed Consent · Before/After Vault',
+    calculatorsAr: 'توزيع وحدات الحقن حسب المنطقة التشريحية · جدول المتابعة الدورية',
+    calculatorsEn: 'Anatomical Zone Unit Totals · Follow-Up Interval Planner',
+  },
+];
+
+const FAQ_ITEMS = [
+  {
+    qAr: 'كيف يضمن نظام HAKEEM AI خصوصية وعزل بيانات كل عيادة؟',
+    qEn: 'How does HAKEEM AI guarantee strict multi-tenant clinic data privacy?',
+    aAr: 'يعمل نظام حكيم بمعمارية Multi-Tenant صارمة على قواعد بيانات PostgreSQL، حيث تُعزل سجلات كل عيادة وفرع بمفتاح tenant_id مستقل مع تحقق خادمي كامل من الصلاحيات عبر 9 أدوار وظيفية، وتشفير كلمات المرور، وتوثيق كل عملية حساسة في سجل التدقيق الأمني.',
+    aEn: 'Every clinic runs inside an isolated PostgreSQL tenant_id boundary enforced on the server across 9 granular clinical and administrative roles, backed by cryptographic session tokens and immutable audit logs.',
+  },
+  {
+    qAr: 'ما التخصصات الطبية التي يدعمها النظام بشكل جاهز؟',
+    qEn: 'Which medical specialties are supported out of the box?',
+    aAr: 'يدعم النظام 12 تخصصاً سريرياً متكاملاً تشمل طب الأسنان، الباطنة العامة، القلب، العيون، الجلدية، الأطفال، النساء والتوليد، العظام، الأنف والأذن، الأشعة، العلاج الطبيعي، والطب التجميلي، مع إمكانية تفعيل تخصص واحد أو عدة تخصصات داخل نفس المركز الطبي.',
+    aEn: 'HAKEEM AI ships with 12 tailored clinical modules—Dentistry, Internal Medicine, Cardiology, Ophthalmology, Dermatology, Pediatrics, OB/GYN, Orthopedics, ENT, Radiology, Physiotherapy, and Aesthetic Medicine—usable solo or in multi-specialty centers.',
+  },
+  {
+    qAr: 'هل يدعم النظام عيادات الأسنان والأشعة وتقويم الأسنان؟',
+    qEn: 'Does the platform include specialized digital dentistry and orthodontic tools?',
+    aAr: 'نعم، يضم HAKEEM Dental AI أربع وحدات مترابطة: تصميم الابتسامة التجميلي مع حفظ الصورة السريرية الأصلية دون مساس، تحليل أشعة البانوراما والـ CBCT جنباً إلى جنب، مخطط الأسنان التفاعلي FDI لـ 32 سناً المربوط بإصدار الفواتير، ومحاكاة مراحل تقويم الأسنان.',
+    aEn: 'Yes. HAKEEM Dental AI unifies AI Smile Design (preserving unmodified clinical originals), side-by-side Panoramic/CBCT radiograph review, a 32-tooth FDI chart wired directly to clinic invoicing, and interactive IPR orthodontic staging.',
+  },
+  {
+    qAr: 'كيف أبدأ بتأسيس عيادتي على منصة drhakeemai.com؟',
+    qEn: 'How quickly can I onboard my clinic on drhakeemai.com?',
+    aAr: 'من تبويب «إنشاء عيادة جديدة» في أعلى الصفحة، يمكنك تأسيس مساحة عيادتك المستقلة وفرعها الرئيسي خلال أقل من دقيقة مع باقة تجربة مجانية لمدة 14 يوماً، أو النقر على «معاينة المنصة مباشرة» لاستكشاف جميع الوحدات فوراً ببيانات تجريبية آمنة.',
+    aEn: 'Select "Create Clinic" in the access card above to provision an isolated clinic workspace and main branch in under 60 seconds with a 14-day Free Trial, or launch the instant Live Demo with synthetic records.',
+  },
+];
+
+export function AuthPortal({
+  onAuthenticated,
+  onOpenPublicBooking,
+  language,
+  onToggleLanguage,
+}: AuthPortalProps) {
   const [tab, setTab] = useState<'login' | 'register' | 'demo'>('login');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Resilient image fallback states (Zero-Broken-Image Policy)
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [emrImgFailed, setEmrImgFailed] = useState(false);
+  const [dentalImgFailed, setDentalImgFailed] = useState(false);
+
+  // Interactive 12-Specialty Hub active preview state
+  const [selectedSpecialtyCode, setSelectedSpecialtyCode] =
+    useState<MedicalSpecialtyCode>('DENTISTRY');
 
   // Login form state
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
 
-  // New Clinic SaaS registration state
+  // New Clinic SaaS registration state (with explicit Medical Specialty Isolation)
+  const [practiceMode, setPracticeMode] =
+    useState<ClinicPracticeMode>('SINGLE_SPECIALTY');
+  const [primarySpecialtyCode, setPrimarySpecialtyCode] =
+    useState<MedicalSpecialtyCode>('DENTISTRY');
+  const [additionalSpecialtyCodes, setAdditionalSpecialtyCodes] = useState<
+    MedicalSpecialtyCode[]
+  >([]);
   const [clinicNameAr, setClinicNameAr] = useState('');
   const [clinicNameEn, setClinicNameEn] = useState('');
   const [ownerName, setOwnerName] = useState('');
@@ -28,18 +276,56 @@ export function AuthPortal({ onAuthenticated, language, onToggleLanguage }: Auth
   const [regPassword, setRegPassword] = useState('');
   const [currency, setCurrency] = useState('EGP');
 
+  const toggleAdditionalSpecialty = (code: MedicalSpecialtyCode) => {
+    if (code === primarySpecialtyCode) return;
+    setAdditionalSpecialtyCodes((prev) =>
+      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code],
+    );
+  };
+
+  const handlePrimarySpecialtyChange = (nextCode: MedicalSpecialtyCode) => {
+    setPrimarySpecialtyCode(nextCode);
+    setAdditionalSpecialtyCodes((prev) => prev.filter((c) => c !== nextCode));
+  };
+
   const isAr = language === 'ar';
+  const DirectionalArrow = isAr ? ArrowLeft : ArrowRight;
+
+  const selectedSpecialty =
+    SPECIALTY_SHOWCASE.find((item) => item.code === selectedSpecialtyCode) ??
+    SPECIALTY_SHOWCASE[0];
+
+  const scrollToPortalTab = (nextTab: 'login' | 'register' | 'demo', focusId?: string) => {
+    setTab(nextTab);
+    setError(null);
+    const portalEl = document.getElementById('portal');
+    portalEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (focusId) {
+      window.setTimeout(() => {
+        document.getElementById(focusId)?.focus();
+      }, 220);
+    }
+  };
 
   const handleGoogleLogin = async () => {
     setError(null);
     setLoading(true);
     try {
       await signInWithGoogle();
+      const syncPayload =
+        tab === 'register'
+          ? {
+              primarySpecialtyCode,
+              practiceMode,
+              additionalSpecialtyCodes:
+                practiceMode === 'MULTI_SPECIALTY' ? additionalSpecialtyCodes : [],
+            }
+          : {};
       const synced = await apiFetch<{ user: AuthUserSummary; tenant: TenantSummary | null }>(
         '/api/auth/firebase-sync',
         {
           method: 'POST',
-          body: JSON.stringify({}),
+          body: JSON.stringify(syncPayload),
         },
       );
       onAuthenticated(synced.user, synced.tenant);
@@ -91,10 +377,17 @@ export function AuthPortal({ onAuthenticated, language, onToggleLanguage }: Auth
           email: regEmail,
           password: regPassword,
           currency,
+          primarySpecialtyCode,
+          practiceMode,
+          additionalSpecialtyCodes:
+            practiceMode === 'MULTI_SPECIALTY' ? additionalSpecialtyCodes : [],
         }),
       });
       setMemorySessionToken(res.sessionToken);
-      onAuthenticated(res.user, res.tenant);
+      onAuthenticated(res.user, res.tenant, {
+        section: 'specialties',
+        specialtyCode: primarySpecialtyCode,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر تسجيل العيادة الجديدة.');
     } finally {
@@ -103,8 +396,15 @@ export function AuthPortal({ onAuthenticated, language, onToggleLanguage }: Auth
   };
 
   const handleDemoLaunch = async (
-    role: 'CLINIC_OWNER' | 'DOCTOR' | 'RECEPTIONIST' | 'ACCOUNTANT' | 'PHARMACIST' | 'SUPER_ADMIN',
+    role:
+      | 'CLINIC_OWNER'
+      | 'DOCTOR'
+      | 'RECEPTIONIST'
+      | 'ACCOUNTANT'
+      | 'PHARMACIST'
+      | 'SUPER_ADMIN',
     clinicSlug: 'hakeem-demo-center' | 'nile-cardio-demo' = 'hakeem-demo-center',
+    destination?: PortalLaunchDestination,
   ) => {
     setError(null);
     setLoading(true);
@@ -118,518 +418,1368 @@ export function AuthPortal({ onAuthenticated, language, onToggleLanguage }: Auth
         body: JSON.stringify({ role, clinicSlug }),
       });
       setMemorySessionToken(res.sessionToken);
-      onAuthenticated(res.user, res.tenant);
+      onAuthenticated(res.user, res.tenant, destination);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر تشغيل البيئة التجريبية.');
+      document.getElementById('portal')?.scrollIntoView({ behavior: 'smooth' });
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-[#F4F7FA] dark:bg-[#0B1520] flex flex-col">
-      {/* Top 3-Zone Header adhering to Top Bar Contract */}
-      <header className="flex items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6 py-3.5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
-        <a
-          href="#top"
-          className="text-lg sm:text-xl font-bold tracking-tight text-[#173D5A] dark:text-white whitespace-nowrap shrink-0"
-        >
-          {isAr ? 'HAKEEM AI · حكيم' : 'HAKEEM AI'}
-        </a>
+    <div
+      id="top"
+      className="min-h-screen bg-[#F4F7FA] dark:bg-[#0B1520] text-[#253746] dark:text-slate-100 flex flex-col"
+    >
+      {/* Top 3-Zone Navigation Bar adhering strictly to Top Bar Contract */}
+      <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800">
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-8 px-4 sm:px-6 lg:px-8 py-3.5">
+          {/* Zone 1: Single clean text element wordmark */}
+          <a
+            href="#top"
+            className="text-lg sm:text-xl font-bold tracking-tight text-[#173D5A] dark:text-white whitespace-nowrap shrink-0"
+          >
+            {isAr ? 'HAKEEM AI · حكيم' : 'HAKEEM AI'}
+          </a>
 
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
-          <button
-            type="button"
-            onClick={() => setTab('login')}
-            className="hover:text-[#173D5A] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+          {/* Zone 2: 5 concise single-line text navigation links */}
+          <nav
+            aria-label={isAr ? 'التنقل الرئيسي' : 'Primary Navigation'}
+            className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300"
           >
-            {isAr ? 'بوابة الأطباء' : 'Staff Portal'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('register')}
-            className="hover:text-[#173D5A] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-          >
-            {isAr ? 'تسجيل عيادة' : 'Register Clinic'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('demo')}
-            className="hover:text-[#173D5A] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-          >
-            {isAr ? 'البيئة التجريبية' : 'Live Demo'}
-          </button>
-          <button
-            type="button"
-            onClick={onToggleLanguage}
-            className="hover:text-[#173D5A] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-          >
-            {isAr ? 'English (LTR)' : 'العربية (RTL)'}
-          </button>
-        </nav>
+            <a
+              href="#capabilities"
+              className="hover:text-[#173D5A] dark:hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0"
+            >
+              {isAr ? 'المنظومة السريرية' : 'Capabilities'}
+            </a>
+            <a
+              href="#specialties"
+              className="hover:text-[#173D5A] dark:hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0"
+            >
+              {isAr ? '12 تخصصاً طبياً' : '12 Specialties'}
+            </a>
+            <a
+              href="#dental-suite"
+              className="hover:text-[#173D5A] dark:hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0"
+            >
+              {isAr ? 'طب الأسنان الذكي' : 'Dental AI'}
+            </a>
+            <a
+              href="#faq"
+              className="hover:text-[#173D5A] dark:hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0"
+            >
+              {isAr ? 'الأمان والأسئلة' : 'Security & FAQ'}
+            </a>
+            <button
+              type="button"
+              onClick={onToggleLanguage}
+              className="hover:text-[#173D5A] dark:hover:text-white underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0"
+            >
+              {isAr ? 'English' : 'العربية'}
+            </button>
+          </nav>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onToggleLanguage}
-            aria-label={isAr ? 'Switch to English' : 'التبديل إلى العربية'}
-            className="md:hidden min-h-10 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0"
-          >
-            {isAr ? 'EN' : 'عربي'}
-          </button>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => handleDemoLaunch('CLINIC_OWNER')}
-            className="min-h-10 px-3.5 sm:px-4 py-2 text-xs font-semibold text-white bg-[#173D5A] hover:bg-[#102B40] rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            {isAr ? 'معاينة فورية [DEMO]' : 'Instant Demo [DEMO]'}
-          </button>
+          {/* Zone 3: 1 primary action */}
+          <div className="flex items-center shrink-0">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => handleDemoLaunch('CLINIC_OWNER', 'hakeem-demo-center')}
+              className="min-h-10 px-4 py-2 text-xs font-semibold text-white bg-[#173D5A] hover:bg-[#102B40] rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+            >
+              {isAr ? 'معاينة المنصة مباشرة' : 'Launch Live Demo'}
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* Main Split Workspace */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 lg:py-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
-        {/* Left / Primary Editorial Column */}
-        <section className="lg:col-span-6 relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-[#173D5A] flex flex-col justify-between min-h-[420px]">
-          {!heroImgFailed ? (
-            <img
-              src="/src/assets/images/clinic_hero_showcase_1798295928364.jpg"
-              alt="مركز حكيم الطبي التخصصي الذكي"
-              referrerPolicy="no-referrer"
-              onError={() => setHeroImgFailed(true)}
-              className="absolute inset-0 w-full h-full object-cover"
-            />
-          ) : (
-            <div className="absolute inset-0 bg-gradient-to-br from-[#173D5A] via-[#1C4B6E] to-[#102B40]" />
-          )}
-          <div className="absolute inset-0 bg-gradient-to-b from-[#0D2436]/85 via-[#173D5A]/70 to-[#0D2436]/95" />
+      <main className="flex-1">
+        {/* SECTION 1: HERO PROPOSITION & EMBEDDED CLINIC ACCESS PORTAL */}
+        <section
+          id="portal"
+          aria-labelledby="hero-heading"
+          className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-12 lg:pt-12 lg:pb-16"
+        >
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+            {/* Left / Editorial Proposition + Architectural Medical Visual */}
+            <div className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 lg:p-10 flex flex-col justify-between gap-8">
+              <div className="space-y-5">
+                {/* Clean unboxed metadata kicker with typographic separators + mobile language switch */}
+                <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-[#173D5A] dark:text-[#8CE6EC]">
+                      {isAr ? 'منصة سحابية متعددة العيادات' : 'Multi-Tenant Clinic Cloud'}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>drhakeemai.com</span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {isAr ? 'سجل طبي إلكتروني وذكاء سريري' : 'Unified EMR & Clinical AI'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onToggleLanguage}
+                    className="md:hidden text-xs font-semibold text-[#173D5A] dark:text-[#8CE6EC] underline underline-offset-4 whitespace-nowrap shrink-0"
+                  >
+                    {isAr ? 'Switch to English' : 'التبديل للعربية'}
+                  </button>
+                </div>
 
-          <div className="relative z-10 p-8 text-white">
-            <p className="text-xs font-semibold text-[#8CE6EC] mb-2">
-              {isAr
-                ? 'منصة سحابية طبية متكاملة متعددة العيادات والفروع'
-                : 'Enterprise Multi-Tenant Healthcare & Clinic Cloud'}
-            </p>
-            <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold leading-tight max-w-xl">
-              {isAr
-                ? 'نظام حكيم الذكي لإدارة العيادات والمراكز الطبية'
-                : 'HAKEEM AI Smart Clinic & Medical Center Operating System'}
-            </h1>
+                <h1
+                  id="hero-heading"
+                  className="text-3xl sm:text-4xl lg:text-[2.65rem] font-bold tracking-tight text-[#173D5A] dark:text-white leading-[1.2] max-w-2xl"
+                >
+                  {isAr
+                    ? 'نظام حكيم الذكي لإدارة العيادات والمراكز الطبية و12 تخصصاً سريرياً'
+                    : 'HAKEEM AI Operating System for Multi-Specialty Clinics & Medical Centers'}
+                </h1>
+
+                <p className="text-base leading-relaxed text-slate-600 dark:text-slate-300 max-w-2xl">
+                  {isAr
+                    ? 'منصة تشغيل طبية ومالية موحدة تجمع السجل الطبي الإلكتروني EMR، وجدولة المواعيد بمنع التداخل، والفوترة والمحاسبة، ومخزون الصيدلية والمختبر، واستوديو طب الأسنان والتصوير الطبي في مساحة معزولة وآمنة لكل عيادة.'
+                    : 'Run patient EMR timelines, conflict-free appointment scheduling, itemized clinic billing, pharmacy inventory, diagnostic imaging, and specialty-calibrated clinical AI inside an isolated workspace built for modern healthcare teams.'}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => scrollToPortalTab('register', 'reg-clinic-ar')}
+                    className="min-h-11 px-5 py-2.5 rounded-xl bg-[#173D5A] hover:bg-[#102B40] text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>
+                      {isAr ? 'تأسيس عيادة جديدة (14 يوماً مجاناً)' : 'Start 14-Day Free Clinic Trial'}
+                    </span>
+                    <DirectionalArrow className="w-4 h-4 shrink-0" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenPublicBooking('hakeem-demo-center')}
+                    className="min-h-11 px-4 py-2.5 rounded-xl bg-[#4DB7BD]/15 hover:bg-[#4DB7BD]/25 border border-[#4DB7BD]/40 text-[#173D5A] dark:text-[#8CE6EC] text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Ticket className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isAr ? 'بوابة حجز المرضى ورقم الدور الذكي' : 'Online Patient Booking & Smart Queue'}
+                    </span>
+                  </button>
+                  <PWAInstallButton language={language} showFallbackGuide />
+                </div>
+              </div>
+
+              {/* Architectural Hero Visual with Measured Contrast Scrim */}
+              <div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 aspect-[16/9] bg-[#173D5A]">
+                {!heroImgFailed ? (
+                  <img
+                    src="/src/assets/images/clinic_hero_showcase_1798295928364.jpg"
+                    alt={
+                      isAr
+                        ? 'مركز حكيم الطبي التخصصي المزود بمحطات عمل رقمية لإدارة السجلات الطبية والمواعيد'
+                        : 'Modern multi-specialty medical center powered by HAKEEM AI clinical workstations'
+                    }
+                    referrerPolicy="no-referrer"
+                    onError={() => setHeroImgFailed(true)}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-gradient-to-br from-[#173D5A] via-[#1C4B6E] to-[#102B40]" />
+                )}
+                <div className="absolute inset-0 bg-gradient-to-t from-[#0B1E2E]/90 via-[#0B1E2E]/35 to-transparent flex items-end p-5 sm:p-6">
+                  <div className="w-full flex flex-col sm:flex-row sm:items-end justify-between gap-3 text-white">
+                    <div>
+                      <div className="text-xs text-[#8CE6EC] font-medium">
+                        {isAr
+                          ? 'معمارية سحابية موثوقة للعيادات الفردية والمراكز متعددة الفروع'
+                          : 'Built for Solo Practices & Multi-Branch Polyclinics'}
+                      </div>
+                      <div className="text-sm sm:text-base font-semibold mt-0.5">
+                        {isAr
+                          ? 'حوكمة سريرية صارمة تحفظ الصور الطبية الأصلية وتشترط اعتماد الطبيب المختص'
+                          : 'Immutable clinical originals with mandatory physician sign-off'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right / Interactive Access, Onboarding & Instant Demo Card */}
+            <div className="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 flex flex-col justify-between">
+              <div>
+                {/* Segmented Interactive Auth Mode Selector */}
+                <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl mb-6">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('login');
+                      setError(null);
+                    }}
+                    className={`min-h-10 py-2 px-2 sm:px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap truncate ${
+                      tab === 'login'
+                        ? 'bg-white dark:bg-slate-900 text-[#173D5A] dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {isAr ? 'تسجيل الدخول' : 'Sign In'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('register');
+                      setError(null);
+                    }}
+                    className={`min-h-10 py-2 px-2 sm:px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap truncate ${
+                      tab === 'register'
+                        ? 'bg-white dark:bg-slate-900 text-[#173D5A] dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {isAr ? 'إنشاء عيادة جديدة' : 'Create Clinic'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('demo');
+                      setError(null);
+                    }}
+                    className={`min-h-10 py-2 px-2 sm:px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap truncate ${
+                      tab === 'demo'
+                        ? 'bg-white dark:bg-slate-900 text-[#173D5A] dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {isAr ? 'العرض الحي' : 'Live Demo'}
+                  </button>
+                </div>
+
+                {error && (
+                  <div
+                    role="alert"
+                    className="mb-5 p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-[#DC5252] dark:text-red-300 font-medium"
+                  >
+                    {error}
+                  </div>
+                )}
+
+                {tab === 'login' && (
+                  <div className="space-y-5">
+                    <div>
+                      <h2 className="text-xl font-bold text-[#173D5A] dark:text-white">
+                        {isAr ? 'الدخول إلى مساحة عمل العيادة' : 'Sign in to Clinic Workspace'}
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        {isAr
+                          ? 'استخدم حساب Google المعتمد أو البريد الوظيفي للوصول الآمن إلى عيادتك.'
+                          : 'Sign in with Google or your clinic staff credentials.'}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={handleGoogleLogin}
+                      className="w-full min-h-11 py-2.5 px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-semibold text-slate-800 dark:text-white flex items-center justify-center gap-2.5 transition-colors"
+                    >
+                      <ShieldCheck className="w-4 h-4 text-[#38989E] shrink-0" />
+                      <span className="whitespace-nowrap truncate">
+                        {isAr ? 'الدخول السريع بحساب Google' : 'Continue with Google'}
+                      </span>
+                    </button>
+
+                    <div className="relative flex items-center py-1">
+                      <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+                      <span className="mx-3 text-xs text-slate-400 whitespace-nowrap">
+                        {isAr ? 'أو بالبريد الإلكتروني وكلمة المرور' : 'or staff email'}
+                      </span>
+                      <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+                    </div>
+
+                    <form onSubmit={handlePasswordLogin} className="space-y-4">
+                      <div>
+                        <label
+                          htmlFor="login-email"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                        >
+                          {isAr ? 'البريد الإلكتروني الوظيفي' : 'Staff Email'}
+                        </label>
+                        <div className="relative" dir="ltr">
+                          <Mail className="w-4 h-4 text-slate-400 absolute top-3.5 right-3.5 pointer-events-none" />
+                          <input
+                            id="login-email"
+                            type="email"
+                            required
+                            value={email}
+                            onChange={(e) => setEmail(e.target.value)}
+                            placeholder="doctor@drhakeemai.com"
+                            className="w-full min-h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-3.5 pr-10 py-2.5 text-sm text-left text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#4DB7BD]"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="login-password"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                        >
+                          {isAr ? 'كلمة المرور' : 'Password'}
+                        </label>
+                        <div className="relative" dir="ltr">
+                          <Lock className="w-4 h-4 text-slate-400 absolute top-3.5 right-3.5 pointer-events-none" />
+                          <input
+                            id="login-password"
+                            type="password"
+                            required
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            placeholder="••••••••"
+                            className="w-full min-h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-3.5 pr-10 py-2.5 text-sm text-left text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#4DB7BD]"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className="w-full min-h-11 py-2.5 px-4 rounded-xl bg-[#173D5A] hover:bg-[#102B40] text-white text-sm font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
+                      >
+                        {loading
+                          ? isAr
+                            ? 'جاري التحقق...'
+                            : 'Signing in...'
+                          : isAr
+                          ? 'تسجيل الدخول للعيادة'
+                          : 'Sign In'}
+                      </button>
+                    </form>
+                  </div>
+                )}
+
+                {tab === 'register' && (
+                  <form onSubmit={handleRegisterClinic} className="space-y-3.5">
+                    <div>
+                      <h2 className="text-xl font-bold text-[#173D5A] dark:text-white">
+                        {isAr ? 'تأسيس عيادة أو مركز طبي مستقل' : 'Launch Your Clinic Workspace'}
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        {isAr
+                          ? 'اختر تخصص عيادتك ليتم عزل وتخصيص النماذج السريرية والحاسبات وأدوات الذكاء الطبي لتخصصك فقط.'
+                          : 'Select your medical specialty to isolate clinical forms, calculators, and AI tools exclusively to your practice.'}
+                      </p>
+                    </div>
+
+                    {/* Practice Mode Selector: Single-Specialty Solo Clinic vs Multi-Specialty Medical Center */}
+                    <div className="space-y-1.5">
+                      <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        {isAr ? 'نوع المنشأة الطبية' : 'Practice Structure'}
+                      </span>
+                      <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+                        <button
+                          type="button"
+                          aria-pressed={practiceMode === 'SINGLE_SPECIALTY'}
+                          onClick={() => {
+                            setPracticeMode('SINGLE_SPECIALTY');
+                            setAdditionalSpecialtyCodes([]);
+                          }}
+                          className={`min-h-9 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap truncate ${
+                            practiceMode === 'SINGLE_SPECIALTY'
+                              ? 'bg-white dark:bg-slate-900 text-[#173D5A] dark:text-white shadow-xs'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {isAr ? 'عيادة تخصص واحد مستقل' : 'Single-Specialty Clinic'}
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={practiceMode === 'MULTI_SPECIALTY'}
+                          onClick={() => setPracticeMode('MULTI_SPECIALTY')}
+                          className={`min-h-9 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap truncate ${
+                            practiceMode === 'MULTI_SPECIALTY'
+                              ? 'bg-white dark:bg-slate-900 text-[#173D5A] dark:text-white shadow-xs'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {isAr ? 'مركز طبي متعدد التخصصات' : 'Multi-Specialty Center'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Primary Medical Specialty Selector */}
+                    <div>
+                      <label
+                        htmlFor="reg-primary-specialty"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                      >
+                        {isAr
+                          ? practiceMode === 'SINGLE_SPECIALTY'
+                            ? 'تخصص العيادة الطبي *'
+                            : 'التخصص الطبي الأساسي للمركز *'
+                          : 'Primary Medical Specialty *'}
+                      </label>
+                      <div className="relative">
+                        <select
+                          id="reg-primary-specialty"
+                          required
+                          value={primarySpecialtyCode}
+                          onChange={(e) =>
+                            handlePrimarySpecialtyChange(e.target.value as MedicalSpecialtyCode)
+                          }
+                          className="w-full min-h-10 appearance-none rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 pe-9 py-2 text-sm font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#4DB7BD]"
+                        >
+                          {SPECIALTY_SHOWCASE.map((item) => (
+                            <option key={item.code} value={item.code}>
+                              {isAr ? item.nameAr : item.nameEn}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute top-3 end-3" />
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                        {practiceMode === 'SINGLE_SPECIALTY'
+                          ? isAr
+                            ? `تفعيل حصري لتخصص ${
+                                SPECIALTY_SHOWCASE.find((s) => s.code === primarySpecialtyCode)?.nameAr ?? ''
+                              } وإخفاء أدوات التخصصات الأخرى تلقائياً.`
+                            : `Strictly isolates all forms and AI tools to ${
+                                SPECIALTY_SHOWCASE.find((s) => s.code === primarySpecialtyCode)?.nameEn ?? ''
+                              }.`
+                          : isAr
+                          ? 'حدد التخصصات الإضافية العاملة في المركز الطبي أدناه:'
+                          : 'Select the additional specialties operating in your medical center:'}
+                      </p>
+                    </div>
+
+                    {/* Additional Specialties Multi-Select (Only for Multi-Specialty Centers) */}
+                    {practiceMode === 'MULTI_SPECIALTY' && (
+                      <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2">
+                        <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+                          <span className="font-semibold">
+                            {isAr ? 'التخصصات الإضافية للمركز' : 'Additional Center Specialties'}
+                          </span>
+                          <span className="font-mono tabular-nums">
+                            {1 + additionalSpecialtyCodes.length} / 12
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pe-1">
+                          {SPECIALTY_SHOWCASE.filter(
+                            (item) => item.code !== primarySpecialtyCode,
+                          ).map((item) => {
+                            const selected = additionalSpecialtyCodes.includes(item.code);
+                            return (
+                              <button
+                                key={item.code}
+                                type="button"
+                                aria-pressed={selected}
+                                onClick={() => toggleAdditionalSpecialty(item.code)}
+                                className={`min-h-8 px-2.5 py-1.5 rounded-lg border text-start text-[11px] font-medium transition-colors truncate ${
+                                  selected
+                                    ? 'bg-[#173D5A] text-white border-[#173D5A] dark:bg-[#4DB7BD] dark:text-slate-950 dark:border-[#4DB7BD]'
+                                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-[#4DB7BD]'
+                                }`}
+                              >
+                                {isAr ? item.nameAr : item.nameEn}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="reg-clinic-ar"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          {isAr ? 'اسم العيادة (عربي)' : 'Clinic Name (Arabic)'}
+                        </label>
+                        <input
+                          id="reg-clinic-ar"
+                          type="text"
+                          required
+                          value={clinicNameAr}
+                          onChange={(e) => setClinicNameAr(e.target.value)}
+                          placeholder="عيادة الشفاء التخصصية"
+                          className="w-full min-h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="reg-clinic-en"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          {isAr ? 'الاسم الإنجليزي' : 'Clinic Name (English)'}
+                        </label>
+                        <input
+                          id="reg-clinic-en"
+                          type="text"
+                          value={clinicNameEn}
+                          onChange={(e) => setClinicNameEn(e.target.value)}
+                          placeholder="Al-Shifa Medical Clinic"
+                          className="w-full min-h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="reg-owner"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          {isAr ? 'اسم مالك / مدير العيادة' : 'Owner Full Name'}
+                        </label>
+                        <input
+                          id="reg-owner"
+                          type="text"
+                          required
+                          value={ownerName}
+                          onChange={(e) => setOwnerName(e.target.value)}
+                          placeholder="د. محمد عبد الله"
+                          className="w-full min-h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="reg-phone"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          {isAr ? 'رقم الهاتف' : 'Phone Number'}
+                        </label>
+                        <input
+                          id="reg-phone"
+                          type="tel"
+                          required
+                          value={regPhone}
+                          onChange={(e) => setRegPhone(e.target.value)}
+                          placeholder="01012345678"
+                          className="w-full min-h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="sm:col-span-2">
+                        <label
+                          htmlFor="reg-email"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          {isAr ? 'البريد الإلكتروني الرسمي' : 'Email'}
+                        </label>
+                        <input
+                          id="reg-email"
+                          type="email"
+                          required
+                          value={regEmail}
+                          onChange={(e) => setRegEmail(e.target.value)}
+                          placeholder="owner@clinic.com"
+                          className="w-full min-h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="reg-currency"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          {isAr ? 'العملة' : 'Currency'}
+                        </label>
+                        <select
+                          id="reg-currency"
+                          value={currency}
+                          onChange={(e) => setCurrency(e.target.value)}
+                          className="w-full min-h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                        >
+                          <option value="EGP">EGP (ج.م)</option>
+                          <option value="SAR">SAR (ر.س)</option>
+                          <option value="AED">AED (د.إ)</option>
+                          <option value="USD">USD ($)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="reg-password"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                      >
+                        {isAr ? 'كلمة المرور (8 أحرف على الأقل)' : 'Password (min 8 chars)'}
+                      </label>
+                      <input
+                        id="reg-password"
+                        type="password"
+                        required
+                        minLength={8}
+                        value={regPassword}
+                        onChange={(e) => setRegPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full min-h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="w-full min-h-11 py-2.5 px-4 rounded-xl bg-[#173D5A] hover:bg-[#102B40] text-white text-sm font-semibold transition-colors whitespace-nowrap"
+                    >
+                      {loading
+                        ? isAr
+                          ? 'جاري إنشاء العيادة...'
+                          : 'Provisioning Clinic...'
+                        : isAr
+                        ? 'إنشاء العيادة والبدء فوراً'
+                        : 'Create Clinic Workspace'}
+                    </button>
+                  </form>
+                )}
+
+                {tab === 'demo' && (
+                  <div className="space-y-4">
+                    <div>
+                      <h2 className="text-xl font-bold text-[#173D5A] dark:text-white">
+                        {isAr
+                          ? 'معاينة الصلاحيات وعزل العيادات [DEMO]'
+                          : 'Explore Live RBAC & Tenant Isolation [DEMO]'}
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        {isAr
+                          ? 'جميع الحسابات أدناه معزولة ومميزة بعلامة DEMO على قاعدة بيانات PostgreSQL دون أي بيانات مرضى حقيقية.'
+                          : 'All demo accounts run against isolated PostgreSQL DEMO tenants with synthetic records.'}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => handleDemoLaunch('CLINIC_OWNER', 'hakeem-demo-center')}
+                        className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#4DB7BD] text-start transition-colors bg-slate-50/70 dark:bg-slate-800/50"
+                      >
+                        <div className="flex items-center gap-2 font-semibold text-sm text-[#173D5A] dark:text-white">
+                          <Building2 className="w-4 h-4 text-[#38989E] shrink-0" />
+                          <span>{isAr ? 'مالك العيادة [DEMO]' : 'Clinic Owner [DEMO]'}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                          {isAr
+                            ? 'مركز حكيم التخصصي · صلاحيات شاملة للعيادة'
+                            : 'Full clinic operations, staff, and analytics'}
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => handleDemoLaunch('DOCTOR', 'hakeem-demo-center')}
+                        className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#4DB7BD] text-start transition-colors bg-slate-50/70 dark:bg-slate-800/50"
+                      >
+                        <div className="flex items-center gap-2 font-semibold text-sm text-[#173D5A] dark:text-white">
+                          <Stethoscope className="w-4 h-4 text-[#38989E] shrink-0" />
+                          <span>{isAr ? 'طبيبة استشارية [DEMO]' : 'Consultant Doctor [DEMO]'}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                          {isAr
+                            ? 'السجل الطبي EMR · الوصفات · المساعد السريري'
+                            : 'Patient EMR, prescriptions, and clinical AI'}
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => handleDemoLaunch('ACCOUNTANT', 'hakeem-demo-center')}
+                        className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#4DB7BD] text-start transition-colors bg-slate-50/70 dark:bg-slate-800/50"
+                      >
+                        <div className="flex items-center gap-2 font-semibold text-sm text-[#173D5A] dark:text-white">
+                          <UserCheck className="w-4 h-4 text-[#22A06B] shrink-0" />
+                          <span>{isAr ? 'محاسب مالي [DEMO]' : 'Accountant [DEMO]'}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                          {isAr
+                            ? 'الفواتير والمدفوعات فقط (معزول عن السجل الطبي)'
+                            : 'Invoices & ledger only (blocked from confidential EMR)'}
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => handleDemoLaunch('SUPER_ADMIN', 'hakeem-demo-center')}
+                        className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#4DB7BD] text-start transition-colors bg-slate-50/70 dark:bg-slate-800/50"
+                      >
+                        <div className="flex items-center gap-2 font-semibold text-sm text-[#173D5A] dark:text-white">
+                          <ShieldCheck className="w-4 h-4 text-[#E6A23C] shrink-0" />
+                          <span>{isAr ? 'مدير المنصة SaaS [DEMO]' : 'SaaS Super Admin [DEMO]'}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                          {isAr
+                            ? 'إدارة العيادات والباقات والاشتراكات'
+                            : 'Platform tenants, plans, and subscriptions'}
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => handleDemoLaunch('CLINIC_OWNER', 'nile-cardio-demo')}
+                        className="sm:col-span-2 p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#4DB7BD] text-start transition-colors bg-slate-50/70 dark:bg-slate-800/50"
+                      >
+                        <div className="flex items-center gap-2 font-semibold text-sm text-[#173D5A] dark:text-white">
+                          <PlayCircle className="w-4 h-4 text-[#38989E] shrink-0" />
+                          <span>
+                            {isAr
+                              ? 'عيادة النيل للقلب [DEMO-2 — اختبار عزل البيانات بين العيادات]'
+                              : 'Nile Cardiology Clinic [DEMO-2 — Multi-Tenant Isolation Proof]'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                          {isAr
+                            ? 'عيادة ثانية مستقلة تماماً للتحقق من عدم ظهور مرضى أو فواتير العيادة الأولى'
+                            : 'Independent second clinic proving zero cross-tenant patient or invoice leakage'}
+                        </p>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span>
+                  {isAr
+                    ? 'تحقق خادمي من الصلاحيات · سجل تدقيق نشط'
+                    : 'Server-side RBAC · Audit logging active'}
+                </span>
+                <span>{isAr ? 'اتصال مشفر TLS/HTTPS' : 'Encrypted TLS/HTTPS'}</span>
+              </div>
+            </div>
           </div>
 
-          <div className="relative z-10 p-8 pt-0 text-slate-100 space-y-4">
-            <p className="text-sm leading-relaxed text-slate-200 max-w-lg">
-              {isAr
-                ? 'إدارة متكاملة للملفات الطبية الإلكترونية EMR، وجدولة المواعيد بمنع التعارض، والفواتير والمحاسبة، ومخزون الصيدلية، والتحاليل، مع مساعد ذكي يحترم سرية بيانات المرضى وعزل العيادات.'
-                : 'Unified EMR, conflict-free appointment scheduling, transactional billing, pharmacy stock, lab orders, and privacy-first clinical AI.'}
-            </p>
-            <div className="grid grid-cols-3 gap-4 pt-4 border-t border-white/15 text-xs">
-              <div>
-                <div className="font-mono tabular-nums text-lg font-bold text-white">Multi-Tenant</div>
-                <div className="text-slate-300">{isAr ? 'عزل بيانات كل عيادة' : 'Strict clinic isolation'}</div>
+          {/* Full-Width 4-Column Quantified Operational Proof Strip */}
+          <div className="mt-6 grid grid-cols-2 lg:grid-cols-4 gap-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6">
+            <div className="space-y-1">
+              <div className="font-mono tabular-nums text-2xl sm:text-3xl font-bold text-[#173D5A] dark:text-white">
+                12
               </div>
-              <div>
-                <div className="font-mono tabular-nums text-lg font-bold text-[#8CE6EC]">9 Roles</div>
-                <div className="text-slate-300">{isAr ? 'صلاحيات طبية وإدارية' : 'Granular RBAC'}</div>
+              <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                {isAr ? 'تخصصاً طبياً مستقلاً' : 'Clinical Specialty Suites'}
               </div>
-              <div>
-                <div className="font-mono tabular-nums text-lg font-bold text-white">12 Modules</div>
-                <div className="text-slate-300">{isAr ? 'تشغيل طبي ومالي متكامل' : 'Clinical & Finance Suite'}</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                {isAr
+                  ? 'نماذج كشف وحاسبات طبية مدمجة لكل تخصص'
+                  : 'Tailored EMR schemas and clinical calculators'}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="font-mono tabular-nums text-2xl sm:text-3xl font-bold text-[#173D5A] dark:text-white">
+                62
+              </div>
+              <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                {isAr ? 'جدول بيانات علائقي معزول' : 'Isolated Relational Tables'}
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                {isAr
+                  ? 'عزل Multi-Tenant صارم على PostgreSQL'
+                  : 'Strict tenant_id scoping in Cloud SQL PostgreSQL'}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="font-mono tabular-nums text-2xl sm:text-3xl font-bold text-[#173D5A] dark:text-white">
+                9
+              </div>
+              <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                {isAr ? 'أدوار وظيفية وطبية' : 'Clinical & Staff RBAC Roles'}
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                {isAr
+                  ? 'فصل دقيق بين السجل الطبي السري والحسابات المالية'
+                  : 'Separates confidential EMR from financial billing'}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="font-mono tabular-nums text-2xl sm:text-3xl font-bold text-[#38989E] dark:text-[#8CE6EC]">
+                &lt; 60s
+              </div>
+              <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                {isAr ? 'لتأسيس عيادتك السحابية' : 'Clinic Workspace Provisioning'}
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                {isAr
+                  ? 'تشمل الفرع الرئيسي وتجربة مجانية 14 يوماً'
+                  : 'Includes main branch setup and 14-day Free Trial'}
               </div>
             </div>
           </div>
         </section>
 
-        {/* Right / Auth & Onboarding Card */}
-        <section className="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 flex flex-col justify-between">
-          <div>
-            {/* Segmented Mode Selector */}
-            <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl mb-6">
-              <button
-                type="button"
-                onClick={() => {
-                  setTab('login');
-                  setError(null);
-                }}
-                className={`min-h-10 py-2 px-2 sm:px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap truncate ${
-                  tab === 'login'
-                    ? 'bg-white dark:bg-slate-900 text-[#173D5A] dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
+        {/* SECTION 2: ASYMMETRIC BENTO CAPABILITIES ARCHITECTURE */}
+        <section
+          id="capabilities"
+          aria-labelledby="capabilities-heading"
+          className="border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900/60 py-14 lg:py-20"
+        >
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+            <div className="max-w-2xl space-y-3">
+              <div className="text-xs font-semibold text-[#38989E] dark:text-[#8CE6EC]">
+                {isAr
+                  ? 'البنية التشغيلية والسريرية · HAKEEM CORE'
+                  : 'Clinical & Operational Architecture · HAKEEM CORE'}
+              </div>
+              <h2
+                id="capabilities-heading"
+                className="text-2xl sm:text-3xl font-bold text-[#173D5A] dark:text-white"
               >
-                {isAr ? 'تسجيل الدخول' : 'Sign In'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTab('register');
-                  setError(null);
-                }}
-                className={`min-h-10 py-2 px-2 sm:px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap truncate ${
-                  tab === 'register'
-                    ? 'bg-white dark:bg-slate-900 text-[#173D5A] dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {isAr ? 'إنشاء عيادة جديدة' : 'Create Clinic'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTab('demo');
-                  setError(null);
-                }}
-                className={`min-h-10 py-2 px-2 sm:px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap truncate ${
-                  tab === 'demo'
-                    ? 'bg-white dark:bg-slate-900 text-[#173D5A] dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {isAr ? 'حسابات العرض [DEMO]' : 'Demo Roles'}
-              </button>
+                {isAr
+                  ? 'دورة عمل طبية وإدارية مترابطة من لحظة الحجز حتى اعتماد الخطة العلاجية'
+                  : 'One Cohesive Clinical & Financial Workflow from Check-In to Discharge'}
+              </h2>
+              <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
+                {isAr
+                  ? 'صُمم نظام حكيم ليُلغي التشتت بين برامج المواعيد المنفصلة وملفات المرضى الورقية وجداول المحاسبة التقليدية، عبر قاعدة بيانات موحدة تربط قرار الطبيب بالفوترة والصيدلية والمختبر تلقائياً.'
+                  : 'Replace disconnected booking tools, paper charts, and manual spreadsheets with a unified medical record that connects doctor orders directly to pharmacy stock, lab requisitions, and itemized billing.'}
+              </p>
             </div>
 
-            {error && (
-              <div
-                role="alert"
-                className="mb-5 p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-[#DC5252] dark:text-red-300 font-medium"
-              >
-                {error}
-              </div>
-            )}
-
-            {tab === 'login' && (
-              <div className="space-y-5">
-                <div>
-                  <h2 className="text-xl font-bold text-[#173D5A] dark:text-white">
-                    {isAr ? 'الدخول إلى مساحة عمل العيادة' : 'Sign in to Clinic Workspace'}
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            {/* Asymmetric Bento Grid (2-col marquee + 1-col companion cards) */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* 01. Marquee Span-2 Card */}
+              <article className="lg:col-span-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F4F7FA] dark:bg-slate-900 p-6 sm:p-8 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+                <div className="md:col-span-7 space-y-3">
+                  <div className="font-mono tabular-nums text-xs font-semibold text-[#38989E] dark:text-[#8CE6EC]">
+                    {isAr ? '01 · السجل الطبي الموحد' : '01 · Longitudinal Patient EMR'}
+                  </div>
+                  <h3 className="text-xl font-bold text-[#173D5A] dark:text-white">
                     {isAr
-                      ? 'استخدم حساب Google المعتمد أو بيانات موظفي العيادة للوصول الآمن.'
-                      : 'Sign in with Google or your clinic staff credentials.'}
+                      ? '01. ملف طبي إلكتروني شامل وخط زمني طولي لكل مريض'
+                      : '01. Unified Electronic Medical Record & Patient Health Timeline'}
+                  </h3>
+                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {isAr
+                      ? 'يعرض الخط الزمني للمريض جميع الزيارات السابقة، العلامات الحيوية، الحساسية الدوائية، الأمراض المزمنة، الوصفات الطبية القابلة للطباعة برمز تحقق، ونتائج المختبر والأشعة في شاشة واحدة واضحة.'
+                      : 'View every historical visit, vital sign trajectory, drug allergy, chronic condition, printable prescription, lab panel, and imaging study on one chronological patient timeline.'}
                   </p>
+                  <div className="pt-2 text-xs text-slate-500 dark:text-slate-400">
+                    {isAr
+                      ? 'توثيق صوتي سريري مهيكل SOAP · تنبيهات حساسية وتداخل دوائي · طباعة روشتة معتمدة'
+                      : 'Voice-to-SOAP Clinical Scribe · Allergy Warnings · Verified Printable Prescriptions'}
+                  </div>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={handleGoogleLogin}
-                  className="w-full py-2.5 px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-semibold text-slate-800 dark:text-white flex items-center justify-center gap-2.5 transition-colors"
-                >
-                  <ShieldCheck className="w-4 h-4 text-[#4DB7BD]" />
-                  <span>{isAr ? 'الدخول السريع بحساب Google (Firebase Auth)' : 'Continue with Google'}</span>
-                </button>
+                <div className="md:col-span-5 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 aspect-[16/10] bg-slate-200 dark:bg-slate-800">
+                  {!emrImgFailed ? (
+                    <img
+                      src="/src/assets/images/landing_emr_workstation_1798493424934.jpg"
+                      alt={
+                        isAr
+                          ? 'مكتب استشارة طبية حديث يعرض المؤشرات الحيوية والسجل الطبي الإلكتروني'
+                          : 'Modern physician consultation desk showing patient EMR analytics'
+                      }
+                      referrerPolicy="no-referrer"
+                      onError={() => setEmrImgFailed(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-gradient-to-br from-[#173D5A] to-[#38989E]" />
+                  )}
+                </div>
+              </article>
 
-                <div className="relative flex items-center py-1">
-                  <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
-                  <span className="mx-3 text-xs text-slate-400">
-                    {isAr ? 'أو بالبريد الإلكتروني وكلمة المرور' : 'or staff email'}
+              {/* 02. Span-1 Card */}
+              <article className="lg:col-span-1 rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F4F7FA] dark:bg-slate-900 p-6 sm:p-8 flex flex-col justify-between gap-4">
+                <div className="space-y-3">
+                  <div className="font-mono tabular-nums text-xs font-semibold text-[#38989E] dark:text-[#8CE6EC]">
+                    {isAr ? '02 · المواعيد والطوابير' : '02 · Conflict-Free Scheduling'}
+                  </div>
+                  <h3 className="text-xl font-bold text-[#173D5A] dark:text-white">
+                    {isAr
+                      ? '02. جدولة مواعيد تمنع تضارب أوقات الأطباء والفروع'
+                      : '02. Smart Scheduling with Automatic Overlap Prevention'}
+                  </h3>
+                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {isAr
+                      ? 'يتحقق الخادم تلقائياً من جدول كل طبيب وفرع قبل تثبيت الحجز لمنع أي تداخل زمني، مع إدارة قائمة الانتظار وحالات الحضور والإلغاء لحظياً.'
+                      : 'Server-validated time-slot locking prevents double-booking across doctors and branches while tracking live waiting-room queues.'}
+                  </p>
+                </div>
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                  {isAr
+                    ? 'تقويم يومي وأسبوعي · حالات انتظار وكشف مكتمل · دعم تعدد الفروع'
+                    : 'Daily & Weekly Views · Walk-In Queue · Multi-Branch Filtering'}
+                </div>
+              </article>
+
+              {/* 03. Span-1 Card */}
+              <article className="lg:col-span-1 rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F4F7FA] dark:bg-slate-900 p-6 sm:p-8 flex flex-col justify-between gap-4">
+                <div className="space-y-3">
+                  <div className="font-mono tabular-nums text-xs font-semibold text-[#38989E] dark:text-[#8CE6EC]">
+                    {isAr ? '03 · الدورة المالية والمخزون' : '03 · Billing & Pharmacy Stock'}
+                  </div>
+                  <h3 className="text-xl font-bold text-[#173D5A] dark:text-white">
+                    {isAr
+                      ? '03. محاسبة وفواتير مفصلة مربوطة بالخطة العلاجية والصيدلية'
+                      : '03. Transactional Billing, Expenses & Pharmacy Inventory'}
+                  </h3>
+                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {isAr
+                      ? 'إصدار فواتير مفصلة بالبنود والضرائب والخصومات، تسجيل الدفعات الجزئية والكاملة، متابعة مصروفات العيادة وصافي الربح، وتنبيهات نقص مخزون الأدوية.'
+                      : 'Generate itemized invoices directly from clinical procedures, record partial or full payments, monitor clinic net profit, and track pharmacy stock thresholds.'}
+                  </p>
+                </div>
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                  {isAr
+                    ? 'دعم عملات EGP / SAR / AED / USD · تقارير إيرادات 12 شهراً'
+                    : 'Multi-Currency EGP / SAR / AED / USD · 12-Month Revenue Analytics'}
+                </div>
+              </article>
+
+              {/* 04. Span-2 Card */}
+              <article className="lg:col-span-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F4F7FA] dark:bg-slate-900 p-6 sm:p-8 flex flex-col justify-between gap-4">
+                <div className="space-y-3">
+                  <div className="font-mono tabular-nums text-xs font-semibold text-[#38989E] dark:text-[#8CE6EC]">
+                    {isAr
+                      ? '04 · حوكمة الذكاء الاصطناعي والتصوير الطبي'
+                      : '04 · Governed Clinical AI & Diagnostic Imaging'}
+                  </div>
+                  <h3 className="text-xl font-bold text-[#173D5A] dark:text-white">
+                    {isAr
+                      ? '04. ذكاء اصطناعي طبي مسؤول يدعم قرار الطبيب ولا يستبدله'
+                      : '04. Responsible Clinical Decision Support with Mandatory Physician Sign-Off'}
+                  </h3>
+                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {isAr
+                      ? 'تُحفظ جميع صور الأشعة والصور السريرية الأصلية بنسخة غير قابلة للتعديل، وتُفصل مخرجات المحاكاة التجميلية في سجل مستقل بعلامة مائية إلزامية وموافقة المريض، ولا يُعتمد أي تقرير أو خطة علاجية في ملف المريض إلا بمراجعة الطبيب المختص.'
+                      : 'Original diagnostic radiographs and clinical photos remain immutable. Aesthetic simulations are isolated with mandatory watermarks and consent tracking, and every AI report requires explicit clinician review.'}
+                  </p>
+                </div>
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+                  <span>
+                    {isAr
+                      ? 'مقارنة الأصلية بالمشروحة جنباً إلى جنب · سجل حوكمة لكل طلب ذكاء اصطناعي'
+                      : 'Side-by-Side Original vs Annotated ROI · Full AI Governance Audit Trail'}
                   </span>
-                  <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
-                </div>
-
-                <form onSubmit={handlePasswordLogin} className="space-y-4">
-                  <div>
-                    <label
-                      htmlFor="login-email"
-                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      {isAr ? 'البريد الإلكتروني الوظيفي' : 'Staff Email'}
-                    </label>
-                    <div className="relative">
-                      <Mail className="w-4 h-4 text-slate-400 absolute top-3.5 end-3 pointer-events-none" />
-                      <input
-                        id="login-email"
-                        type="email"
-                        dir="ltr"
-                        required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="doctor@clinic.com"
-                        className="w-full min-h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 ps-3.5 pe-10 py-2.5 text-sm text-start text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#4DB7BD]"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="login-password"
-                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      {isAr ? 'كلمة المرور' : 'Password'}
-                    </label>
-                    <div className="relative">
-                      <Lock className="w-4 h-4 text-slate-400 absolute top-3.5 end-3 pointer-events-none" />
-                      <input
-                        id="login-password"
-                        type="password"
-                        dir="ltr"
-                        required
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="••••••••"
-                        className="w-full min-h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 ps-3.5 pe-10 py-2.5 text-sm text-start text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#4DB7BD]"
-                      />
-                    </div>
-                  </div>
-
                   <button
-                    type="submit"
+                    type="button"
                     disabled={loading}
-                    className="w-full min-h-11 py-2.5 px-4 rounded-xl bg-[#173D5A] hover:bg-[#102B40] text-white text-sm font-semibold transition-colors disabled:opacity-60"
+                    onClick={() =>
+                      handleDemoLaunch('DOCTOR', 'hakeem-demo-center', {
+                        section: 'ai',
+                        specialtyCode: 'INTERNAL_MEDICINE',
+                      })
+                    }
+                    className="font-semibold text-[#173D5A] dark:text-[#8CE6EC] hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                   >
-                    {loading
-                      ? isAr
-                        ? 'جاري التحقق...'
-                        : 'Signing in...'
-                      : isAr
-                      ? 'تسجيل الدخول للعيادة'
-                      : 'Sign In'}
+                    <span>
+                      {isAr ? 'جرب مركز الذكاء الطبي الآن' : 'Try AI Medical Center Live'}
+                    </span>
+                    <DirectionalArrow className="w-3.5 h-3.5" />
                   </button>
-                </form>
+                </div>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION 3: INTERACTIVE 12-SPECIALTY CLINICAL HUB */}
+        <section
+          id="specialties"
+          aria-labelledby="specialties-heading"
+          className="py-14 lg:py-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8"
+        >
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+            <div className="max-w-2xl space-y-2.5">
+              <div className="text-xs font-semibold text-[#38989E] dark:text-[#8CE6EC]">
+                {isAr
+                  ? 'وحدات سريرية متخصصة · 12 تخصصاً طبياً'
+                  : 'Modular Clinical Workbenches · 12 Medical Specialties'}
               </div>
-            )}
-
-            {tab === 'register' && (
-              <form onSubmit={handleRegisterClinic} className="space-y-3.5">
-                <div>
-                  <h2 className="text-xl font-bold text-[#173D5A] dark:text-white">
-                    {isAr ? 'تأسيس عيادة أو مركز طبي مستقل' : 'Launch Your Clinic Workspace'}
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    {isAr
-                      ? 'يتم إنشاء مساحة بيانات معزولة تماماً (tenant_id مستقل) مع باقة تجريبية مجانية لمدة 14 يوماً.'
-                      : 'Creates an isolated PostgreSQL tenant workspace with a 14-day Free Trial.'}
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="reg-clinic-ar" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      {isAr ? 'اسم العيادة (عربي)' : 'Clinic Name (Arabic)'}
-                    </label>
-                    <input
-                      id="reg-clinic-ar"
-                      type="text"
-                      required
-                      value={clinicNameAr}
-                      onChange={(e) => setClinicNameAr(e.target.value)}
-                      placeholder="عيادة الشفاء التخصصية"
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="reg-clinic-en" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      {isAr ? 'الاسم الإنجليزي' : 'Clinic Name (English)'}
-                    </label>
-                    <input
-                      id="reg-clinic-en"
-                      type="text"
-                      value={clinicNameEn}
-                      onChange={(e) => setClinicNameEn(e.target.value)}
-                      placeholder="Al-Shifa Medical Clinic"
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="reg-owner" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      {isAr ? 'اسم مالك / مدير العيادة' : 'Owner Full Name'}
-                    </label>
-                    <input
-                      id="reg-owner"
-                      type="text"
-                      required
-                      value={ownerName}
-                      onChange={(e) => setOwnerName(e.target.value)}
-                      placeholder="د. محمد عبد الله"
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="reg-phone" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      {isAr ? 'رقم الهاتف' : 'Phone Number'}
-                    </label>
-                    <input
-                      id="reg-phone"
-                      type="tel"
-                      required
-                      value={regPhone}
-                      onChange={(e) => setRegPhone(e.target.value)}
-                      placeholder="01012345678"
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="sm:col-span-2">
-                    <label htmlFor="reg-email" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      {isAr ? 'البريد الإلكتروني الرسمي' : 'Email'}
-                    </label>
-                    <input
-                      id="reg-email"
-                      type="email"
-                      required
-                      value={regEmail}
-                      onChange={(e) => setRegEmail(e.target.value)}
-                      placeholder="owner@clinic.com"
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="reg-currency" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      {isAr ? 'العملة الافتراضية' : 'Currency'}
-                    </label>
-                    <select
-                      id="reg-currency"
-                      value={currency}
-                      onChange={(e) => setCurrency(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
-                    >
-                      <option value="EGP">EGP (ج.م)</option>
-                      <option value="SAR">SAR (ر.س)</option>
-                      <option value="AED">AED (د.إ)</option>
-                      <option value="USD">USD ($)</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="reg-password" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    {isAr ? 'كلمة المرور (8 أحرف على الأقل)' : 'Password (min 8 chars)'}
-                  </label>
-                  <input
-                    id="reg-password"
-                    type="password"
-                    required
-                    minLength={8}
-                    value={regPassword}
-                    onChange={(e) => setRegPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#173D5A] hover:bg-[#102B40] text-white text-sm font-semibold transition-colors"
-                >
-                  {loading
-                    ? isAr
-                      ? 'جاري إنشاء العيادة...'
-                      : 'Provisioning Clinic...'
-                    : isAr
-                    ? 'إنشاء العيادة والبدء فوراً'
-                    : 'Create Clinic Workspace'}
-                </button>
-              </form>
-            )}
-
-            {tab === 'demo' && (
-              <div className="space-y-4">
-                <div>
-                  <h2 className="text-xl font-bold text-[#173D5A] dark:text-white">
-                    {isAr ? 'معاينة الصلاحيات وعزل العيادات [DEMO]' : 'Explore Live RBAC & Tenant Isolation [DEMO]'}
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    {isAr
-                      ? 'جميع الحسابات أدناه معزولة ومميزة بعلامة DEMO على قاعدة بيانات PostgreSQL دون أي بيانات مرضى حقيقية.'
-                      : 'All demo accounts run against isolated PostgreSQL DEMO tenants with synthetic records.'}
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => handleDemoLaunch('CLINIC_OWNER', 'hakeem-demo-center')}
-                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#4DB7BD] text-start transition-colors bg-slate-50/70 dark:bg-slate-800/50"
-                  >
-                    <div className="flex items-center gap-2 font-semibold text-sm text-[#173D5A] dark:text-white">
-                      <Building2 className="w-4 h-4 text-[#4DB7BD] shrink-0" />
-                      <span>مالك العيادة [DEMO]</span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                      مركز حكيم التخصصي · صلاحيات شاملة للعيادة
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => handleDemoLaunch('DOCTOR', 'hakeem-demo-center')}
-                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#4DB7BD] text-start transition-colors bg-slate-50/70 dark:bg-slate-800/50"
-                  >
-                    <div className="flex items-center gap-2 font-semibold text-sm text-[#173D5A] dark:text-white">
-                      <Stethoscope className="w-4 h-4 text-[#4DB7BD] shrink-0" />
-                      <span>طبيبة استشارية [DEMO]</span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                      السجل الطبي EMR · الوصفات · المساعد السريري
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => handleDemoLaunch('ACCOUNTANT', 'hakeem-demo-center')}
-                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#4DB7BD] text-start transition-colors bg-slate-50/70 dark:bg-slate-800/50"
-                  >
-                    <div className="flex items-center gap-2 font-semibold text-sm text-[#173D5A] dark:text-white">
-                      <UserCheck className="w-4 h-4 text-[#22A06B] shrink-0" />
-                      <span>محاسب مالي [DEMO]</span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                      الفواتير والمدفوعات فقط (ممنوع من السجل الطبي السري)
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => handleDemoLaunch('SUPER_ADMIN', 'hakeem-demo-center')}
-                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#4DB7BD] text-start transition-colors bg-slate-50/70 dark:bg-slate-800/50"
-                  >
-                    <div className="flex items-center gap-2 font-semibold text-sm text-[#173D5A] dark:text-white">
-                      <ShieldCheck className="w-4 h-4 text-[#E6A23C] shrink-0" />
-                      <span>مدير المنصة Super Admin [DEMO]</span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                      إدارة جميع العيادات والباقات والاشتراكات
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => handleDemoLaunch('CLINIC_OWNER', 'nile-cardio-demo')}
-                    className="sm:col-span-2 p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#4DB7BD] text-start transition-colors bg-slate-50/70 dark:bg-slate-800/50"
-                  >
-                    <div className="flex items-center gap-2 font-semibold text-sm text-[#173D5A] dark:text-white">
-                      <PlayCircle className="w-4 h-4 text-[#4DB7BD] shrink-0" />
-                      <span>عيادة النيل للقلب [DEMO-2 — اختبار عزل العيادات Multi-Tenant]</span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                      عيادة ثانية مستقلة تماماً للتحقق من عدم ظهور مرضى أو فواتير العيادة الأولى
-                    </p>
-                  </button>
-                </div>
-              </div>
-            )}
+              <h2
+                id="specialties-heading"
+                className="text-2xl sm:text-3xl font-bold text-[#173D5A] dark:text-white"
+              >
+                {isAr
+                  ? 'اختر تخصص عيادتك لمعاينة الأدوات والحاسبات السريرية المخصصة له'
+                  : 'Select Your Medical Specialty to Inspect Its Clinical Workbench'}
+              </h2>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md">
+              {isAr
+                ? 'يمكن للعيادة الواحدة تفعيل تخصص منفرد أو تشغيل مركز طبي متعدد التخصصات تحت سقف واحد.'
+                : 'Activate a single specialty for a focused clinic or combine all 12 inside a multi-specialty medical center.'}
+            </p>
           </div>
 
-          <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>{isAr ? 'حماية البيانات الطبية وتدقيق الصلاحيات مفعلان' : 'Server-side RBAC & Audit Logging active'}</span>
-            <span>{isAr ? 'اتصال مشفر HTTPS' : 'Encrypted HTTPS'}</span>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+            {/* Interactive 12-Specialty Selector Buttons */}
+            <div
+              role="tablist"
+              aria-label={isAr ? 'قائمة التخصصات الطبية' : 'Medical Specialties List'}
+              className="lg:col-span-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2.5"
+            >
+              {SPECIALTY_SHOWCASE.map((spec, idx) => {
+                const isSelected = spec.code === selectedSpecialty.code;
+                return (
+                  <button
+                    key={spec.code}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => setSelectedSpecialtyCode(spec.code)}
+                    className={`min-h-12 px-3.5 py-3 rounded-xl border text-start transition-colors flex flex-col justify-between ${
+                      isSelected
+                        ? 'bg-[#173D5A] text-white border-[#173D5A]'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800 hover:border-[#4DB7BD]'
+                    }`}
+                  >
+                    <span
+                      className={`font-mono tabular-nums text-[11px] ${
+                        isSelected ? 'text-[#8CE6EC]' : 'text-slate-400'
+                      }`}
+                    >
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <span className="text-xs sm:text-sm font-semibold truncate mt-0.5">
+                      {isAr ? spec.nameAr : spec.nameEn}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Live Selected Specialty Blueprint Card */}
+            <div
+              role="tabpanel"
+              className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 flex flex-col justify-between gap-6"
+            >
+              <div className="space-y-5">
+                <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-2">
+                  <span className="font-mono tabular-nums font-semibold text-[#38989E] dark:text-[#8CE6EC]">
+                    {selectedSpecialty.code}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {isAr
+                      ? 'نموذج فحص سريري مهيكل + مساعد ذكاء اصطناعي متخصص'
+                      : 'Structured Clinical Exam + Calibrated AI Assistant'}
+                  </span>
+                </div>
+
+                <div>
+                  <h3 className="text-2xl font-bold text-[#173D5A] dark:text-white">
+                    {isAr ? selectedSpecialty.nameAr : selectedSpecialty.nameEn}
+                  </h3>
+                  <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed mt-2">
+                    {isAr ? selectedSpecialty.summaryAr : selectedSpecialty.summaryEn}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-semibold text-[#173D5A] dark:text-slate-200">
+                      {isAr ? 'أدوات الفحص والتوثيق السريري' : 'Clinical Charting & Workflows'}
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {isAr ? selectedSpecialty.clinicalToolsAr : selectedSpecialty.clinicalToolsEn}
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-semibold text-[#173D5A] dark:text-slate-200">
+                      {isAr
+                        ? 'الحاسبات والمقاييس الطبية المدمجة'
+                        : 'Built-In Clinical Calculators'}
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {isAr ? selectedSpecialty.calculatorsAr : selectedSpecialty.calculatorsEn}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {isAr
+                    ? 'متصل مباشرة بالملف الطبي للمريض والفوترة والوصفات'
+                    : 'Directly linked to patient EMR timeline, prescriptions, and invoicing'}
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPracticeMode('SINGLE_SPECIALTY');
+                      handlePrimarySpecialtyChange(selectedSpecialty.code);
+                      scrollToPortalTab('register', 'reg-clinic-ar');
+                    }}
+                    className="min-h-10 px-3.5 py-2 rounded-xl border border-[#173D5A]/30 dark:border-[#4DB7BD]/50 text-[#173D5A] dark:text-[#8CE6EC] hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                  >
+                    {isAr
+                      ? `إنشاء حساب ${selectedSpecialty.nameAr}`
+                      : `Create ${selectedSpecialty.nameEn} Account`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() =>
+                      handleDemoLaunch('CLINIC_OWNER', 'hakeem-demo-center', {
+                        section: 'ai',
+                        specialtyCode: selectedSpecialty.code,
+                        dentalSubMode:
+                          selectedSpecialty.code === 'DENTISTRY' ? 'FDI_CHART_PLANNER' : undefined,
+                      })
+                    }
+                    className="min-h-10 px-4 py-2 rounded-xl bg-[#173D5A] hover:bg-[#102B40] text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+                  >
+                    <span>
+                      {isAr
+                        ? `تشغيل وحدة ${selectedSpecialty.nameAr} مباشرة`
+                        : `Launch ${selectedSpecialty.nameEn} Workbench`}
+                    </span>
+                    <DirectionalArrow className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION 4: FLAGSHIP HAKEEM DENTAL AI 4-PILLAR SPOTLIGHT */}
+        <section
+          id="dental-suite"
+          aria-labelledby="dental-heading"
+          className="border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900/60 py-14 lg:py-20"
+        >
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+            <div className="lg:col-span-5 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-[#173D5A] flex flex-col justify-between">
+              <div className="aspect-[4/3] w-full overflow-hidden bg-slate-800">
+                {!dentalImgFailed ? (
+                  <img
+                    src="/src/assets/images/landing_dental_digital_suite_1798493425331.jpg"
+                    alt={
+                      isAr
+                        ? 'عيادة طب وتقويم أسنان رقمية حديثة مزودة بشاشة تخطيط الأسنان ثلاثي الأبعاد'
+                        : 'State-of-the-art digital dentistry and orthodontics suite with 3D dental arch monitor'
+                    }
+                    referrerPolicy="no-referrer"
+                    onError={() => setDentalImgFailed(true)}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-gradient-to-br from-[#173D5A] to-[#102B40]" />
+                )}
+              </div>
+              <div className="p-6 sm:p-7 text-white space-y-2.5">
+                <div className="text-xs text-[#8CE6EC] font-semibold">
+                  HAKEEM Dental AI · 4 Integrated Studios
+                </div>
+                <h2 id="dental-heading" className="text-2xl font-bold leading-snug">
+                  {isAr
+                    ? 'منظومة طب الأسنان الرقمي والتجميلي وتقويم الأسنان في مكان واحد'
+                    : 'Complete Digital Dentistry, Radiograph ROI & Orthodontic Suite'}
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+                  {isAr
+                    ? 'تجمع عيادات ومراكز الأسنان بين التخطيط السريري الدقيق على مخطط FDI لـ 32 سناً والمحاكاة البصرية التجميلية وتوليد الفواتير المفصلة بضغطة واحدة.'
+                    : 'Unify 32-tooth FDI clinical charting, side-by-side dental X-ray inspection, aesthetic smile simulation, and automated treatment-phase invoicing.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {(
+                [
+                  {
+                    num: '01',
+                    mode: 'SMILE_STUDIO' as DentalSubMode,
+                    titleAr: '01. تصميم الابتسامة التجميلي (AI Smile Design)',
+                    titleEn: '01. AI Smile Design Studio',
+                    descAr:
+                      'محاكاة تبييض الأسنان، الفينير، إغلاق الفراغات، وتجميل اللثة مع شريط مقارنة تفاعلي Before/After وحفظ الصورة الأصلية محمية.',
+                    descEn:
+                      'Simulate whitening, veneers, and diastema closure with an interactive Before/After slider while preserving unmodified clinical originals.',
+                  },
+                  {
+                    num: '02',
+                    mode: 'DENTAL_XRAY_AI' as DentalSubMode,
+                    titleAr: '02. تحليل أشعة الأسنان (Dental X-Ray AI)',
+                    titleEn: '02. Dental X-Ray & CBCT Review',
+                    descAr:
+                      'رفع ومراجعة أشعة Panoramic وPeriapical وBitewing وCBCT في وضع مقارنة جنباً إلى جنب بين الأشعة الأصلية والمشروحة بمناطق الاهتمام.',
+                    descEn:
+                      'Inspect Panoramic, Periapical, Bitewing, and CBCT studies side-by-side with ROI bounding boxes and structured diagnostic notes.',
+                  },
+                  {
+                    num: '03',
+                    mode: 'FDI_CHART_PLANNER' as DentalSubMode,
+                    titleAr: '03. مخطط الأسنان FDI لـ 32 سناً والخطة العلاجية',
+                    titleEn: '03. 32-Tooth FDI Chart & Costing',
+                    descAr:
+                      'تحديد حالة كل سن (تسوس، عصب، زراعة، تاج، خلع) وبناء مراحل العلاج بتقدير التكلفة وتصديرها مباشرة كفاتورة مفصلة لقسم المحاسبة.',
+                    descEn:
+                      'Chart tooth-level clinical findings across all 32 FDI teeth, stage procedures with transparent pricing, and issue itemized accounting invoices.',
+                  },
+                  {
+                    num: '04',
+                    mode: 'ORTHO_SIMULATION' as DentalSubMode,
+                    titleAr: '04. محاكاة تقويم الأسنان (Orthodontic Simulation)',
+                    titleEn: '04. AI Orthodontic IPR Simulation',
+                    descAr:
+                      'عرض تفاعلي لقوس الأسنان مع مؤشرات برد المسافات البينية IPR بالمليمتر، شريط تقدم مراحل القوالب، ومقارنة متعددة الزوايا قبل وبعد.',
+                    descEn:
+                      'Visualize arch alignment stages with interproximal reduction (IPR) millimeter markers, aligner step scrubbing, and multi-angle Before/After views.',
+                  },
+                ] as const
+              ).map((pillar) => (
+                <div
+                  key={pillar.mode}
+                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F4F7FA] dark:bg-slate-900 p-6 flex flex-col justify-between gap-4"
+                >
+                  <div className="space-y-2.5">
+                    <div className="font-mono tabular-nums text-xs font-semibold text-[#38989E] dark:text-[#8CE6EC]">
+                      {pillar.num} · HAKEEM DENTAL
+                    </div>
+                    <h3 className="text-base sm:text-lg font-bold text-[#173D5A] dark:text-white">
+                      {isAr ? pillar.titleAr : pillar.titleEn}
+                    </h3>
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {isAr ? pillar.descAr : pillar.descEn}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() =>
+                      handleDemoLaunch('CLINIC_OWNER', 'hakeem-demo-center', {
+                        section: 'ai',
+                        specialtyCode: 'DENTISTRY',
+                        dentalSubMode: pillar.mode,
+                      })
+                    }
+                    className="self-start text-xs font-semibold text-[#173D5A] dark:text-[#8CE6EC] hover:underline inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <span>{isAr ? 'فتح الأستوديو مباشرة' : 'Open Studio Live'}</span>
+                    <DirectionalArrow className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION 5: SECURITY GOVERNANCE, FAQ & FINAL CONVERSION */}
+        <section
+          id="faq"
+          aria-labelledby="faq-heading"
+          className="py-14 lg:py-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
+        >
+          <div className="lg:col-span-7 space-y-5">
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-[#38989E] dark:text-[#8CE6EC]">
+                {isAr
+                  ? 'الأمان الطبي والأسئلة الشائعة'
+                  : 'Clinical Security & Frequently Asked Questions'}
+              </div>
+              <h2
+                id="faq-heading"
+                className="text-2xl sm:text-3xl font-bold text-[#173D5A] dark:text-white"
+              >
+                {isAr
+                  ? 'إجابات واضحة لأصحاب العيادات ومديري المراكز الطبية'
+                  : 'Clear Answers for Clinic Owners & Medical Directors'}
+              </h2>
+            </div>
+
+            <div className="space-y-3">
+              {FAQ_ITEMS.map((item, idx) => (
+                <details
+                  key={idx}
+                  open={idx === 0}
+                  className="group bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5"
+                >
+                  <summary className="list-none cursor-pointer flex items-center justify-between gap-4 text-sm sm:text-base font-semibold text-[#173D5A] dark:text-white">
+                    <span>{isAr ? item.qAr : item.qEn}</span>
+                    <ChevronDown className="w-4 h-4 text-slate-400 shrink-0 transition-transform group-open:rotate-180" />
+                  </summary>
+                  <p className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {isAr ? item.aAr : item.aEn}
+                  </p>
+                </details>
+              ))}
+            </div>
+          </div>
+
+          {/* Adjacent Conversion Call-to-Action Card */}
+          <div className="lg:col-span-5 bg-[#173D5A] text-white rounded-2xl p-6 sm:p-8 space-y-5">
+            <div className="text-xs text-[#8CE6EC] font-semibold">
+              {isAr ? 'جاهز للعمل الفوري · drhakeemai.com' : 'Production Ready · drhakeemai.com'}
+            </div>
+            <h3 className="text-2xl font-bold leading-snug">
+              {isAr
+                ? 'ابدأ تشغيل عيادتك اليوم على بنية سحابية مصممة للقطاع الطبي الحديث'
+                : 'Launch Your Clinic Today on Cloud Infrastructure Built for Modern Healthcare'}
+            </h3>
+            <p className="text-sm text-slate-200 leading-relaxed">
+              {isAr
+                ? 'أنشئ مساحة عمل مستقلة لعيادتك خلال أقل من دقيقة، أضف الأطباء وطاقم الاستقبال والمحاسبة بصلاحيات محددة، أو جرب النظام بالكامل الآن عبر البيئة التجريبية الحية.'
+                : 'Provision an isolated clinic tenant in under a minute, invite doctors, receptionists, and accountants with role-scoped permissions, or explore the full live demo right now.'}
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => scrollToPortalTab('register', 'reg-clinic-ar')}
+                className="min-h-11 px-5 py-2.5 rounded-xl bg-white text-[#173D5A] hover:bg-slate-100 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap"
+              >
+                {isAr ? 'تأسيس عيادة جديدة مجاناً' : 'Create Free Clinic Workspace'}
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => handleDemoLaunch('CLINIC_OWNER', 'hakeem-demo-center')}
+                className="min-h-11 px-4 py-2.5 rounded-xl border border-white/30 hover:bg-white/10 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap"
+              >
+                {isAr ? 'تشغيل العرض الفوري' : 'Launch Instant Demo'}
+              </button>
+            </div>
           </div>
         </section>
       </main>
+
+      {/* QUIET EDITORIAL FOOTER */}
+      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-bold text-[#173D5A] dark:text-white">
+              {isAr ? 'HAKEEM AI · نظام حكيم الذكي' : 'HAKEEM AI Healthcare Cloud'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>drhakeemai.com</span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {isAr
+                ? 'الأدوات الذكية مخصصة لدعم القرار الطبي تحت إشراف الطبيب المختص'
+                : 'Clinical AI tools provide physician decision support under licensed medical supervision'}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-5">
+            <a href="#portal" className="hover:text-[#173D5A] dark:hover:text-white transition-colors">
+              {isAr ? 'بوابة الدخول' : 'Portal'}
+            </a>
+            <a
+              href="#capabilities"
+              className="hover:text-[#173D5A] dark:hover:text-white transition-colors"
+            >
+              {isAr ? 'المنظومة' : 'Capabilities'}
+            </a>
+            <a
+              href="#specialties"
+              className="hover:text-[#173D5A] dark:hover:text-white transition-colors"
+            >
+              {isAr ? 'التخصصات' : 'Specialties'}
+            </a>
+            <a href="#faq" className="hover:text-[#173D5A] dark:hover:text-white transition-colors">
+              {isAr ? 'الأسئلة الشائعة' : 'FAQ'}
+            </a>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

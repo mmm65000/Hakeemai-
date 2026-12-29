@@ -3,9 +3,11 @@ import { z } from 'zod';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
+  appointmentServices,
   authSessions,
   branches,
-  specialties,
+  doctorSchedules,
+  doctors,
   subscriptionPlans,
   subscriptions,
   tenants,
@@ -20,9 +22,19 @@ import {
 } from '../lib/cryptoAuth.ts';
 import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import { ensurePlatformAndDemoSeed } from '../db/seedDemo.ts';
+import {
+  ensureMultiSpecialtyCatalogSeed,
+  getTenantEnabledSpecialtyCodes,
+  provisionTenantSelectedSpecialties,
+} from '../db/seedSpecialties.ts';
 import { resolveUserPermissions } from '../utils/clinicalLogic.ts';
+import {
+  isValidMedicalSpecialtyCode,
+  resolveRegistrationSpecialtyCodes,
+  SPECIALTY_SHORT_LABELS,
+} from '../utils/specialtyIsolationLogic.ts';
 import { recordAuditLog } from '../services/auditService.ts';
-import type { RoleCode } from '../types/hakeem.ts';
+import type { MedicalSpecialtyCode, RoleCode } from '../types/hakeem.ts';
 
 export const authRouter = Router();
 
@@ -43,10 +55,16 @@ async function buildTenantPayload(tenantId: number | null) {
 
   const row = rows[0];
   if (!row) return null;
+
+  const enabledCodes = (await getTenantEnabledSpecialtyCodes(tenantId)) as MedicalSpecialtyCode[];
+
   return {
     ...row.tenant,
     planNameAr: row.planNameAr ?? 'الباقة الاحترافية',
     planCode: row.planCode ?? 'PROFESSIONAL',
+    primarySpecialtyCode: enabledCodes[0] ?? null,
+    enabledSpecialtyCodes: enabledCodes,
+    isSingleSpecialty: enabledCodes.length === 1,
   };
 }
 
@@ -229,20 +247,38 @@ authRouter.post('/login', async (req, res) => {
   }
 });
 
-// 3. Register a Brand-New SaaS Clinic (Multi-Tenant Onboarding)
+// 3. Register a Brand-New SaaS Clinic (Multi-Tenant Onboarding with Explicit Specialty Separation)
 const registerClinicSchema = z.object({
   clinicNameAr: z.string().min(3, 'اسم العيادة بالعربية مطلوب (3 أحرف على الأقل).'),
   clinicNameEn: z.string().min(2).optional(),
-  ownerName: z.string().min(3, 'اسم مالك/مدير العيادة مطلوب.'),
+  ownerName: z.string().min(3, 'اسم الطبيب أو مالك العيادة مطلوب.'),
   email: z.string().email('البريد الإلكتروني غير صالح.'),
   password: z.string().min(8, 'كلمة المرور يجب ألا تقل عن 8 أحرف.'),
   phone: z.string().min(8, 'رقم الهاتف مطلوب.'),
   currency: z.string().default('EGP'),
+  primarySpecialtyCode: z
+    .string()
+    .trim()
+    .refine((v) => isValidMedicalSpecialtyCode(v), {
+      message: 'يرجى اختيار تخصص طبي صالح من قائمة التخصصات المعتمدة.',
+    })
+    .optional(),
+  practiceMode: z.enum(['SINGLE_SPECIALTY', 'MULTI_SPECIALTY']).optional(),
+  additionalSpecialtyCodes: z
+    .array(
+      z.string().trim().refine((v) => isValidMedicalSpecialtyCode(v), {
+        message: 'أحد التخصصات الإضافية المختارة غير صالح.',
+      }),
+    )
+    .max(11)
+    .optional(),
 });
 
 authRouter.post('/register-clinic', async (req, res) => {
   try {
     await ensurePlatformAndDemoSeed();
+    await ensureMultiSpecialtyCatalogSeed();
+
     const rateKey = `reg:${req.ip ?? 'unknown'}`;
     if (!checkRateLimit(rateKey, 6, 60_000)) {
       res.status(429).json({ error: 'يرجى الانتظار قليلاً قبل إنشاء حساب جديد.' });
@@ -261,6 +297,14 @@ authRouter.post('/register-clinic', async (req, res) => {
       res.status(409).json({ error: 'هذا البريد الإلكتروني مسجل بالفعل في النظام.' });
       return;
     }
+
+    const resolvedSpecs = resolveRegistrationSpecialtyCodes({
+      primarySpecialtyCode: parsed.data.primarySpecialtyCode,
+      practiceMode: parsed.data.practiceMode,
+      additionalSpecialtyCodes: parsed.data.additionalSpecialtyCodes,
+      clinicNameAr: parsed.data.clinicNameAr,
+      clinicNameEn: parsed.data.clinicNameEn,
+    });
 
     const slugBase =
       (parsed.data.clinicNameEn || 'clinic')
@@ -313,10 +357,12 @@ authRouter.post('/register-clinic', async (req, res) => {
         })
         .returning();
 
-      await tx.insert(specialties).values([
-        { tenantId: newTenant.id, nameAr: 'الباطنة العامة', nameEn: 'Internal Medicine', defaultDurationMin: 20 },
-        { tenantId: newTenant.id, nameAr: 'طب الأسرة والكشف العام', nameEn: 'General Practice', defaultDurationMin: 20 },
-      ]);
+      // Strictly provision ONLY the doctor's selected specialty(ies)
+      const { primaryLegacySpecialtyId, primaryMedSpec } =
+        await provisionTenantSelectedSpecialties(tx, {
+          tenantId: newTenant.id,
+          selectedCodes: resolvedSpecs.enabledSpecialtyCodes,
+        });
 
       const [ownerUser] = await tx
         .insert(users)
@@ -333,6 +379,66 @@ authRouter.post('/register-clinic', async (req, res) => {
           lastLoginAt: new Date(),
         })
         .returning();
+
+      // When the doctor explicitly chose their specialty during onboarding, auto-create their initial
+      // doctor profile, 7-day working schedule, and specialty service catalog so their clinic works immediately
+      if (parsed.data.primarySpecialtyCode && primaryLegacySpecialtyId && primaryMedSpec) {
+        const specMeta = SPECIALTY_SHORT_LABELS[resolvedSpecs.primarySpecialtyCode];
+        const [ownerDoctor] = await tx
+          .insert(doctors)
+          .values({
+            tenantId: newTenant.id,
+            userId: ownerUser.id,
+            branchId: mainBranch.id,
+            specialtyId: primaryLegacySpecialtyId,
+            fullName: parsed.data.ownerName.trim(),
+            qualification: specMeta?.doctorQualificationAr ?? `استشاري ${primaryMedSpec.nameAr}`,
+            experienceYears: 8,
+            phone: parsed.data.phone.trim(),
+            email: normalizedEmail,
+            consultationFee: primaryMedSpec.defaultFee,
+            revenueSharePercent: '50',
+            isActive: true,
+            isDemo: false,
+          })
+          .returning();
+
+        const scheduleRows = [0, 1, 2, 3, 4, 5, 6].map((dayOfWeek) => ({
+          tenantId: newTenant.id,
+          doctorId: ownerDoctor.id,
+          branchId: mainBranch.id,
+          dayOfWeek,
+          startTime: '09:00',
+          endTime: '17:00',
+          slotDurationMin: primaryMedSpec.defaultDurationMin,
+          isLeaveDay: dayOfWeek === 5, // Friday leave
+        }));
+        await tx.insert(doctorSchedules).values(scheduleRows);
+
+        const followUpPrice = String(
+          Math.max(100, Math.round(Number(primaryMedSpec.defaultFee) * 0.5)),
+        );
+        await tx.insert(appointmentServices).values([
+          {
+            tenantId: newTenant.id,
+            specialtyId: primaryLegacySpecialtyId,
+            nameAr: `كشف ${primaryMedSpec.nameAr}`,
+            nameEn: `${primaryMedSpec.nameEn} Consultation`,
+            price: primaryMedSpec.defaultFee,
+            durationMin: primaryMedSpec.defaultDurationMin,
+            isCatalogItem: true,
+          },
+          {
+            tenantId: newTenant.id,
+            specialtyId: primaryLegacySpecialtyId,
+            nameAr: `متابعة ${primaryMedSpec.nameAr}`,
+            nameEn: `${primaryMedSpec.nameEn} Follow-Up`,
+            price: followUpPrice,
+            durationMin: Math.max(15, Math.round(primaryMedSpec.defaultDurationMin * 0.7)),
+            isCatalogItem: true,
+          },
+        ]);
+      }
 
       const { rawToken, tokenHash } = generateSessionToken();
       await tx.insert(authSessions).values({
@@ -353,6 +459,11 @@ authRouter.post('/register-clinic', async (req, res) => {
       action: 'CLINIC_REGISTERED',
       entityType: 'TENANT',
       entityId: created.newTenant.id,
+      metadata: {
+        primarySpecialtyCode: resolvedSpecs.primarySpecialtyCode,
+        enabledSpecialtyCodes: resolvedSpecs.enabledSpecialtyCodes,
+        practiceMode: resolvedSpecs.practiceMode,
+      },
       ipAddress: req.ip ?? null,
     });
 
@@ -384,6 +495,7 @@ authRouter.post('/register-clinic', async (req, res) => {
 authRouter.post('/firebase-sync', requireAuth, async (req: AuthRequest, res) => {
   try {
     await ensurePlatformAndDemoSeed();
+    await ensureMultiSpecialtyCatalogSeed();
     const ctx = req.authContext!;
     let activeTenantId = ctx.tenantId;
 
@@ -393,6 +505,19 @@ authRouter.post('/firebase-sync', requireAuth, async (req: AuthRequest, res) => 
         typeof req.body?.clinicNameAr === 'string' && req.body.clinicNameAr.trim().length >= 3
           ? req.body.clinicNameAr.trim()
           : `عيادة ${ctx.fullName}`;
+
+      const resolvedSpecs = resolveRegistrationSpecialtyCodes({
+        primarySpecialtyCode:
+          typeof req.body?.primarySpecialtyCode === 'string'
+            ? req.body.primarySpecialtyCode
+            : undefined,
+        practiceMode:
+          req.body?.practiceMode === 'MULTI_SPECIALTY' ? 'MULTI_SPECIALTY' : 'SINGLE_SPECIALTY',
+        additionalSpecialtyCodes: Array.isArray(req.body?.additionalSpecialtyCodes)
+          ? req.body.additionalSpecialtyCodes
+          : undefined,
+        clinicNameAr: requestedClinicName,
+      });
 
       const [trialPlan] = await db
         .select()
@@ -435,10 +560,46 @@ authRouter.post('/firebase-sync', requireAuth, async (req: AuthRequest, res) => 
           })
           .returning();
 
-        await tx.insert(specialties).values([
-          { tenantId: newTenant.id, nameAr: 'الباطنة العامة', nameEn: 'Internal Medicine', defaultDurationMin: 20 },
-          { tenantId: newTenant.id, nameAr: 'القلب والأوعية الدموية', nameEn: 'Cardiology', defaultDurationMin: 30 },
-        ]);
+        const { primaryLegacySpecialtyId, primaryMedSpec } =
+          await provisionTenantSelectedSpecialties(tx, {
+            tenantId: newTenant.id,
+            selectedCodes: resolvedSpecs.enabledSpecialtyCodes,
+            activatedByUserId: ctx.userId,
+          });
+
+        if (primaryLegacySpecialtyId && primaryMedSpec) {
+          const specMeta = SPECIALTY_SHORT_LABELS[resolvedSpecs.primarySpecialtyCode];
+          const [ownerDoctor] = await tx
+            .insert(doctors)
+            .values({
+              tenantId: newTenant.id,
+              userId: ctx.userId,
+              branchId: mainBranch.id,
+              specialtyId: primaryLegacySpecialtyId,
+              fullName: ctx.fullName,
+              qualification: specMeta?.doctorQualificationAr ?? `استشاري ${primaryMedSpec.nameAr}`,
+              experienceYears: 8,
+              phone: '01000000000',
+              email: ctx.email,
+              consultationFee: primaryMedSpec.defaultFee,
+              revenueSharePercent: '50',
+              isActive: true,
+              isDemo: false,
+            })
+            .returning();
+
+          const scheduleRows = [0, 1, 2, 3, 4, 5, 6].map((dayOfWeek) => ({
+            tenantId: newTenant.id,
+            doctorId: ownerDoctor.id,
+            branchId: mainBranch.id,
+            dayOfWeek,
+            startTime: '09:00',
+            endTime: '17:00',
+            slotDurationMin: primaryMedSpec.defaultDurationMin,
+            isLeaveDay: dayOfWeek === 5,
+          }));
+          await tx.insert(doctorSchedules).values(scheduleRows);
+        }
 
         await tx
           .update(users)

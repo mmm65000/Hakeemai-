@@ -3,19 +3,184 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <!-- Primary SEO Title & Description (Synced with metadata.json) -->
     <title>HAKEEM AI — نظام حكيم الذكي لإدارة العيادات</title>
-    <meta name="description" content="نظام SaaS متكامل ومتعدد العيادات لإدارة المراكز الطبية والمرضى والسجلات الطبية الإلكترونية والمواعيد والمحاسبة والصيدلية مدعوم بالذكاء الاصطناعي." />
-    <meta property="og:title" content="HAKEEM AI — نظام حكيم الذكي لإدارة العيادات" />
-    <meta property="og:description" content="نظام SaaS متكامل ومتعدد العيادات لإدارة المراكز الطبية والمرضى والسجلات الطبية الإلكترونية والمواعيد والمحاسبة والصيدلية مدعوم بالذكاء الاصطناعي." />
+    <meta
+      name="description"
+      content="منصة HAKEEM AI السحابية لإدارة العيادات والمراكز الطبية وعيادات الأسنان: سجل طبي إلكتروني EMR، حجز مواعيد، محاسبة، صيدلية، وذكاء اصطناعي لـ 12 تخصصاً طبياً."
+    />
+    <meta
+      name="keywords"
+      content="نظام إدارة العيادات, برنامج إدارة المراكز الطبية, سجل طبي إلكتروني EMR, برنامج عيادات الأسنان, ذكاء اصطناعي طبي, HAKEEM AI, نظام حكيم الطبي, drhakeemai, حجز مواعيد العيادات, برنامج محاسبة العيادات, تقويم الأسنان الذكي, عيادات متعددة الفروع"
+    />
+    <meta name="author" content="HAKEEM AI — drhakeemai.com" />
+    <meta name="application-name" content="HAKEEM AI" />
+    <meta
+      name="robots"
+      content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
+    />
+    <meta name="googlebot" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <meta name="theme-color" content="#173D5A" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="HAKEEM AI" />
+    <meta name="format-detection" content="telephone=no" />
+
+    <!-- Canonical & Internationalization (hreflang) -->
+    <link rel="canonical" href="https://drhakeemai.com/" />
+    <link rel="alternate" hreflang="ar" href="https://drhakeemai.com/" />
+    <link rel="alternate" hreflang="en" href="https://drhakeemai.com/?lang=en" />
+    <link rel="alternate" hreflang="x-default" href="https://drhakeemai.com/" />
+
+    <!-- Icons (Web App Manifest is injected automatically by vite-plugin-pwa) -->
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+
+    <!-- OpenGraph Rich Social Media Preview (WhatsApp, Facebook, LinkedIn, Telegram) -->
     <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://drhakeemai.com/" />
+    <meta property="og:site_name" content="HAKEEM AI · نظام حكيم الطبي الذكي" />
+    <meta property="og:title" content="HAKEEM AI — نظام حكيم الذكي لإدارة العيادات" />
+    <meta
+      property="og:description"
+      content="منصة HAKEEM AI السحابية لإدارة العيادات والمراكز الطبية وعيادات الأسنان: سجل طبي إلكتروني EMR، حجز مواعيد، محاسبة، صيدلية، وذكاء اصطناعي لـ 12 تخصصاً طبياً."
+    />
+    <meta property="og:locale" content="ar_AR" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta property="og:image" content="https://drhakeemai.com/og-drhakeemai.jpg" />
+    <meta property="og:image:secure_url" content="https://drhakeemai.com/og-drhakeemai.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="HAKEEM AI — منصة حكيم السحابية الذكية لإدارة العيادات والمراكز الطبية و12 تخصصاً سريرياً"
+    />
+
+    <!-- Twitter / X Large Summary Card -->
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:url" content="https://drhakeemai.com/" />
+    <meta name="twitter:title" content="HAKEEM AI — نظام حكيم الذكي لإدارة العيادات" />
+    <meta
+      name="twitter:description"
+      content="منصة HAKEEM AI السحابية لإدارة العيادات والمراكز الطبية وعيادات الأسنان: سجل طبي إلكتروني EMR، حجز مواعيد، محاسبة، صيدلية، وذكاء اصطناعي لـ 12 تخصصاً طبياً."
+    />
+    <meta name="twitter:image" content="https://drhakeemai.com/og-drhakeemai.jpg" />
+    <meta
+      name="twitter:image:alt"
+      content="HAKEEM AI — نظام حكيم الذكي لإدارة العيادات والمراكز الطبية"
+    />
+
+    <!-- Schema.org Structured Data Graph (Organization + WebSite + SoftwareApplication + FAQPage) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://drhakeemai.com/#organization",
+            "name": "HAKEEM AI — نظام حكيم الذكي",
+            "alternateName": "Dr Hakeem AI",
+            "url": "https://drhakeemai.com/",
+            "logo": "https://drhakeemai.com/og-drhakeemai.jpg",
+            "description": "منصة سحابية طبية متعددة العيادات لإدارة المراكز التخصصية والسجلات الطبية الإلكترونية والذكاء الاصطناعي السريري."
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://drhakeemai.com/#website",
+            "url": "https://drhakeemai.com/",
+            "name": "HAKEEM AI — نظام حكيم الذكي لإدارة العيادات",
+            "inLanguage": ["ar", "en"],
+            "publisher": {
+              "@id": "https://drhakeemai.com/#organization"
+            }
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://drhakeemai.com/#software",
+            "name": "HAKEEM AI — نظام حكيم الذكي لإدارة العيادات",
+            "url": "https://drhakeemai.com/",
+            "image": "https://drhakeemai.com/og-drhakeemai.jpg",
+            "applicationCategory": "HealthApplication",
+            "applicationSubCategory": "Clinic & Medical Center Management SaaS (EMR / EHR)",
+            "operatingSystem": "Web, Windows, macOS, iOS, Android",
+            "inLanguage": ["ar", "en"],
+            "description": "منصة HAKEEM AI السحابية لإدارة العيادات والمراكز الطبية وعيادات الأسنان: سجل طبي إلكتروني EMR، حجز مواعيد، محاسبة، صيدلية، وذكاء اصطناعي لـ 12 تخصصاً طبياً.",
+            "featureList": [
+              "سجل طبي إلكتروني موحد EMR وخط زمني طولي للمريض",
+              "12 وحدة تخصص طبي مستقلة تشمل الباطنة والأسنان والعيون والقلب والجلدية والأطفال والنساء والعظام",
+              "منظومة طب الأسنان الذكي: تصميم الابتسامة، أشعة البانوراما والـ CBCT، مخطط FDI لـ 32 سناً، ومحاكاة التقويم",
+              "جدولة مواعيد ذكية تمنع تعارض أوقات الأطباء والفروع تلقائياً",
+              "فوترة ومحاسبة متكاملة وإدارة مخزون الصيدلية والمختبر",
+              "عزل بيانات صارم لكل عيادة Multi-Tenant مع 9 أدوار وظيفية وسجل تدقيق أمني"
+            ],
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD",
+              "description": "باقة تأسيس وتجربة مجانية لمدة 14 يوماً مع مساحة عيادة سحابية معزولة بالكامل",
+              "availability": "https://schema.org/InStock",
+              "url": "https://drhakeemai.com/#portal"
+            },
+            "publisher": {
+              "@id": "https://drhakeemai.com/#organization"
+            }
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "https://drhakeemai.com/#faq",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "كيف يضمن نظام HAKEEM AI خصوصية وعزل بيانات كل عيادة؟",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "يعمل نظام حكيم بمعمارية Multi-Tenant صارمة على قواعد بيانات PostgreSQL، حيث تُعزل سجلات كل عيادة وفرع بمفتاح tenant_id مستقل مع تحقق خادمي من الصلاحيات (9 أدوار وظيفية) وتوثيق كل إجراء في سجل التدقيق الأمني."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "ما التخصصات الطبية التي يدعمها نظام حكيم الذكي؟",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "يدعم النظام 12 تخصصاً سريرياً متكاملاً تشمل طب الأسنان، الباطنة العامة، القلب، العيون، الجلدية، الأطفال، النساء والتوليد، العظام، الأنف والأذن، الأشعة، المخ والأعصاب، وطب الأسرة، مع حاسبات سريرية ونماذج كشف مخصصة لكل تخصص."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "هل يدعم النظام عيادات الأسنان والأشعة وتقويم الأسنان؟",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "نعم، يضم HAKEEM Dental AI أربع وحدات متخصصة: تصميم الابتسامة التجميلي مع حفظ الصورة الأصلية، تحليل أشعة البانوراما والـ CBCT جنباً إلى جنب، مخطط الأسنان التفاعلي FDI لـ 32 سناً المربوط بالفوترة، ومحاكاة مراحل تقويم الأسنان."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "كيف يمكنني تأسيس عيادتي والبدء على منصة drhakeemai.com؟",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "يمكنك تأسيس مساحة عيادتك المستقلة خلال أقل من دقيقة من بوابة التسجيل في الصفحة الرئيسية مع فترة تجربة مجانية لمدة 14 يوماً، أو استكشاف النظام فوراً عبر حسابات المعاينة التجريبية."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+
+    <!-- Google Fonts (Cairo Display + IBM Plex Sans Arabic Body + IBM Plex Mono Tabular Data) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap"
+      rel="stylesheet"
+    />
   </head>
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

@@ -850,7 +850,12 @@ operationsRouter.get(
         db.select().from(expenses).where(eq(expenses.tenantId, tenantId)).orderBy(desc(expenses.expenseDate)),
         db.select().from(doctorCommissions).where(eq(doctorCommissions.tenantId, tenantId)),
         db
-          .select({ id: patients.id, fullName: patients.fullName, mrn: patients.mrn })
+          .select({
+            id: patients.id,
+            fullName: patients.fullName,
+            mrn: patients.mrn,
+            phone: patients.phone,
+          })
           .from(patients)
           .where(eq(patients.tenantId, tenantId)),
         db.select({ id: doctors.id, fullName: doctors.fullName }).from(doctors).where(eq(doctors.tenantId, tenantId)),
@@ -860,6 +865,7 @@ operationsRouter.get(
       const patMap = new Map(patRows.map((p) => [p.id, p]));
       const docMap = new Map(docRows.map((d) => [d.id, d.fullName]));
       const currency = tenantRows[0]?.currency ?? 'EGP';
+      const clinicNameAr = tenantRows[0]?.nameAr ?? 'مركز حكيم الطبي';
 
       const activeInvoices = invRows.filter((i) => i.status !== 'CANCELLED');
       const totalBilled = activeInvoices.reduce((s, i) => s + Number(i.totalAmount), 0);
@@ -870,6 +876,7 @@ operationsRouter.get(
 
       res.json({
         currency,
+        clinicNameAr,
         summary: {
           totalBilled,
           totalCollected,
@@ -882,6 +889,7 @@ operationsRouter.get(
           ...inv,
           patientName: patMap.get(inv.patientId)?.fullName ?? 'مريض',
           patientMrn: patMap.get(inv.patientId)?.mrn ?? '',
+          patientPhone: patMap.get(inv.patientId)?.phone ?? '',
           doctorName: inv.doctorId ? docMap.get(inv.doctorId) ?? 'طبيب' : '-',
           items: itemRows.filter((it) => it.invoiceId === inv.id),
           payments: payRows.filter((p) => p.invoiceId === inv.id),

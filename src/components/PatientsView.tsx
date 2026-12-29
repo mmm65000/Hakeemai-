@@ -6,6 +6,7 @@ import {
   FileText,
   FlaskConical,
   FolderOpen,
+  MessageCircle,
   Mic,
   Plus,
   Printer,
@@ -16,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch } from '../lib/firebase';
+import type { MedicalSpecialtyCode } from '../types/hakeem';
 import {
   calculateBmi,
   classifyBmi,
@@ -23,7 +25,12 @@ import {
   formatInvoiceStatusAr,
   formatLabStatusAr,
 } from '../utils/clinicalLogic';
+import {
+  buildInvoiceWhatsAppMessage,
+  buildPrescriptionWhatsAppMessage,
+} from '../utils/bookingAndInstallmentsLogic';
 import { formatMoney } from '../utils/exportHelpers';
+import { WhatsAppShareModal, type WhatsAppSharePayload } from './WhatsAppShareModal';
 
 interface PatientRow {
   id: number;
@@ -52,8 +59,10 @@ interface DoctorOption {
 
 interface PatientsViewProps {
   currency: string;
+  clinicName?: string;
   canWritePatients: boolean;
   canWriteEmr: boolean;
+  enabledSpecialtyCodes?: MedicalSpecialtyCode[];
   onOpenAiForPatient?: (
     tab: 'health_timeline' | 'specialty_workbench' | 'dental_smile' | 'voice_scribe',
     patientId: number,
@@ -65,12 +74,18 @@ interface PatientsViewProps {
 
 export function PatientsView({
   currency,
+  clinicName = 'مركز حكيم الطبي',
   canWritePatients,
   canWriteEmr,
+  enabledSpecialtyCodes,
   onOpenAiForPatient,
   onRequestPrint,
   onNotify,
 }: PatientsViewProps) {
+  const isDentistryEnabled =
+    !enabledSpecialtyCodes ||
+    enabledSpecialtyCodes.length === 0 ||
+    enabledSpecialtyCodes.includes('DENTISTRY');
   const [patients, setPatients] = useState<PatientRow[]>([]);
   const [doctors, setDoctors] = useState<DoctorOption[]>([]);
   const [search, setSearch] = useState('');
@@ -107,6 +122,7 @@ export function PatientsView({
     'overview' | 'emr' | 'prescriptions' | 'labs' | 'invoices' | 'attachments'
   >('overview');
   const [profileLoading, setProfileLoading] = useState(false);
+  const [waPayload, setWaPayload] = useState<WhatsAppSharePayload | null>(null);
 
   // Inline New Clinical Visit (EMR) modal inside Patient Profile
   const [showVisitModal, setShowVisitModal] = useState(false);
@@ -420,16 +436,18 @@ export function PatientsView({
                   <FlaskConical className="w-3.5 h-3.5 shrink-0" />
                   <span>فحص التحاليل والتعارضات AI</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenAiForPatient('dental_smile', pat.id, 'FDI_CHART_PLANNER')
-                  }
-                  className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#173D5A] dark:text-[#4DB7BD] hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Smile className="w-3.5 h-3.5 shrink-0" />
-                  <span>مخطط الأسنان FDI</span>
-                </button>
+                {isDentistryEnabled && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenAiForPatient('dental_smile', pat.id, 'FDI_CHART_PLANNER')
+                    }
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#173D5A] dark:text-[#4DB7BD] hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Smile className="w-3.5 h-3.5 shrink-0" />
+                    <span>مخطط الأسنان FDI</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onOpenAiForPatient('voice_scribe', pat.id)}
@@ -641,31 +659,56 @@ export function PatientsView({
                       key={rx.id}
                       className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3"
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-xs text-slate-500">
-                          وصفة رقم <span className="font-mono">#{rx.id}</span> · {rx.doctorName} · الحالة:{' '}
+                          وصفة رقم <span className="font-mono tabular-nums">#{rx.id}</span> · {rx.doctorName} · الحالة:{' '}
                           <span className="font-semibold text-[#22A06B]">
                             {rx.status === 'DISPENSED' ? 'تم الصرف' : 'صادرة'}
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onRequestPrint(`وصفة طبية — ${pat.fullName}`, [
-                              `المريض: ${pat.fullName} (${pat.mrn})`,
-                              `الطبيب المعالج: ${rx.doctorName}`,
-                              ...rx.items.map(
-                                (it: any, idx: number) =>
-                                  `${idx + 1}. ${it.medicationName} — ${it.dosage} — ${it.frequency} — لمدة ${it.duration}`,
-                              ),
-                              `تعليمات عامة: ${rx.generalInstructions || 'حسب إرشادات الطبيب'}`,
-                            ])
-                          }
-                          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                          <span>طباعة الوصفة</span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setWaPayload({
+                                title: `إرسال الوصفة الطبية #${rx.id} عبر واتساب`,
+                                recipientName: pat.fullName,
+                                phone: pat.phone || '',
+                                currency,
+                                message: buildPrescriptionWhatsAppMessage({
+                                  clinicName,
+                                  patientName: pat.fullName,
+                                  doctorName: rx.doctorName,
+                                  prescriptionId: rx.id,
+                                  items: rx.items || [],
+                                  generalInstructions: rx.generalInstructions,
+                                }),
+                              })
+                            }
+                            className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#22A06B] hover:bg-[#1B8457] text-white inline-flex items-center gap-1.5 whitespace-nowrap"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>إرسال عبر واتساب</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onRequestPrint(`وصفة طبية — ${pat.fullName}`, [
+                                `المريض: ${pat.fullName} (${pat.mrn})`,
+                                `الطبيب المعالج: ${rx.doctorName}`,
+                                ...rx.items.map(
+                                  (it: any, idx: number) =>
+                                    `${idx + 1}. ${it.medicationName} — ${it.dosage} — ${it.frequency} — لمدة ${it.duration}`,
+                                ),
+                                `تعليمات عامة: ${rx.generalInstructions || 'حسب إرشادات الطبيب'}`,
+                              ])
+                            }
+                            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span>طباعة الوصفة</span>
+                          </button>
+                        </div>
                       </div>
                       <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
                         {rx.items.map((it: any) => (
@@ -753,6 +796,7 @@ export function PatientsView({
                           <th className="py-2 text-start">المدفوع</th>
                           <th className="py-2 text-start">المتبقي</th>
                           <th className="py-2 text-start">الحالة</th>
+                          <th className="py-2 text-start">مشاركة</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono tabular-nums">
@@ -780,6 +824,32 @@ export function PatientsView({
                               }`}
                             >
                               {formatInvoiceStatusAr(inv.status)}
+                            </td>
+                            <td className="py-2.5 font-sans">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setWaPayload({
+                                    title: `إرسال ملخص الفاتورة ${inv.invoiceNumber}`,
+                                    recipientName: pat.fullName,
+                                    phone: pat.phone || '',
+                                    currency,
+                                    message: buildInvoiceWhatsAppMessage({
+                                      clinicName,
+                                      patientName: pat.fullName,
+                                      invoiceNumber: inv.invoiceNumber,
+                                      totalAmountFormatted: formatMoney(inv.totalAmount, currency),
+                                      paidAmountFormatted: formatMoney(inv.paidAmount, currency),
+                                      remainingAmountFormatted: formatMoney(inv.remainingAmount, currency),
+                                      statusLabelAr: formatInvoiceStatusAr(inv.status),
+                                    }),
+                                  })
+                                }
+                                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[#22A06B] hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>واتساب</span>
+                              </button>
                             </td>
                           </tr>
                         ))}
@@ -1073,6 +1143,8 @@ export function PatientsView({
             </div>
           </div>
         )}
+
+        <WhatsAppShareModal payload={waPayload} onClose={() => setWaPayload(null)} />
       </div>
     );
   }

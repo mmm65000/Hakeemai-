@@ -1,5 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { CreditCard, Download, FileSpreadsheet, Plus, Printer, Receipt, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  CalendarClock,
+  CreditCard,
+  Download,
+  FileSpreadsheet,
+  MessageCircle,
+  Plus,
+  Printer,
+  Receipt,
+  X,
+} from 'lucide-react';
 import { apiFetch } from '../lib/firebase';
 import {
   formatCommissionStatusAr,
@@ -7,6 +17,11 @@ import {
   formatInvoiceStatusAr,
 } from '../utils/clinicalLogic';
 import { exportToCsv, exportToExcelXml, formatMoney } from '../utils/exportHelpers';
+import {
+  buildInvoiceWhatsAppMessage,
+  generateInstallmentSchedule,
+} from '../utils/bookingAndInstallmentsLogic';
+import { WhatsAppShareModal, type WhatsAppSharePayload } from './WhatsAppShareModal';
 
 interface FinanceAndReportsViewProps {
   initialSection: 'finance' | 'reports';
@@ -16,6 +31,13 @@ interface FinanceAndReportsViewProps {
   onNotify: (msg: string, type?: 'success' | 'error') => void;
 }
 
+const INSTALLMENT_STATUS_AR: Record<string, string> = {
+  PAID: 'مسدد بالكامل',
+  UPCOMING: 'مستحق قادم',
+  OVERDUE: 'متأخر السداد',
+  PARTIAL: 'مسدد جزئياً',
+};
+
 export function FinanceAndReportsView({
   initialSection,
   currency,
@@ -23,7 +45,7 @@ export function FinanceAndReportsView({
   onRequestPrint,
   onNotify,
 }: FinanceAndReportsViewProps) {
-  const [tab, setTab] = useState<'invoices' | 'expenses' | 'reports'>(
+  const [tab, setTab] = useState<'invoices' | 'installments' | 'expenses' | 'reports'>(
     initialSection === 'reports' ? 'reports' : 'invoices',
   );
 
@@ -32,6 +54,10 @@ export function FinanceAndReportsView({
   }, [initialSection]);
 
   const [finance, setFinance] = useState<any>(null);
+  const [installmentsData, setInstallmentsData] = useState<{
+    summary: any;
+    installments: any[];
+  }>({ summary: null, installments: [] });
   const [reportData, setReportData] = useState<any>(null);
   const [patients, setPatients] = useState<any[]>([]);
   const [doctors, setDoctors] = useState<any[]>([]);
@@ -61,6 +87,19 @@ export function FinanceAndReportsView({
   const [paymentMethod, setPaymentMethod] = useState('CASH');
   const [idempotencyKey, setIdempotencyKey] = useState('');
 
+  // Schedule Installments Modal
+  const [installmentTargetInvoice, setInstallmentTargetInvoice] = useState<any | null>(null);
+  const [instCount, setInstCount] = useState(3);
+  const [instIntervalDays, setInstIntervalDays] = useState(30);
+  const [instFirstDueDate, setInstFirstDueDate] = useState(() =>
+    new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+  );
+  const [instTitlePrefix, setInstTitlePrefix] = useState('خطة سداد علاجية');
+  const [collectingInstId, setCollectingInstId] = useState<number | null>(null);
+
+  // WhatsApp Share Modal
+  const [waPayload, setWaPayload] = useState<WhatsAppSharePayload | null>(null);
+
   // Expense form
   const [expTitle, setExpTitle] = useState('');
   const [expCategory, setExpCategory] = useState('SUPPLIES');
@@ -69,20 +108,26 @@ export function FinanceAndReportsView({
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [fin, rep, pats, dir] = await Promise.all([
+      const [fin, instRes, rep, pats, dir] = await Promise.all([
         apiFetch<any>('/api/finance/overview').catch(() => null),
+        apiFetch<{ summary: any; installments: any[] }>('/api/finance/installments').catch(
+          () => ({ summary: null, installments: [] }),
+        ),
         apiFetch<any>(
           `/api/reports/summary?from=${fromDate}&to=${toDate}${
             reportDoctorId ? `&doctorId=${reportDoctorId}` : ''
           }`,
         ).catch(() => null),
-        apiFetch<{ patients: any[] }>('/api/patients?pageSize=50').catch(() => ({ patients: [] })),
+        apiFetch<{ patients: any[] }>('/api/patients?pageSize=50').catch(() => ({
+          patients: [],
+        })),
         apiFetch<{ doctors: any[]; branches: any[] }>('/api/directory').catch(() => ({
           doctors: [],
           branches: [],
         })),
       ]);
       setFinance(fin);
+      setInstallmentsData(instRes);
       setReportData(rep);
       setPatients(pats.patients);
       setDoctors(dir.doctors);
@@ -93,8 +138,32 @@ export function FinanceAndReportsView({
   };
 
   useEffect(() => {
-    loadAll();
+    void loadAll();
   }, [fromDate, toDate, reportDoctorId]);
+
+  const activeCurrency = finance?.currency ?? currency;
+  const clinicNameAr = finance?.clinicNameAr ?? 'مركز حكيم الطبي';
+
+  const previewInstallments = useMemo(() => {
+    if (!installmentTargetInvoice) return [];
+    try {
+      return generateInstallmentSchedule({
+        remainingAmount: Number(installmentTargetInvoice.remainingAmount),
+        count: instCount,
+        firstDueDate: instFirstDueDate,
+        intervalDays: instIntervalDays,
+        titlePrefix: instTitlePrefix || `تقسيط ${installmentTargetInvoice.invoiceNumber}`,
+      });
+    } catch {
+      return [];
+    }
+  }, [
+    installmentTargetInvoice,
+    instCount,
+    instFirstDueDate,
+    instIntervalDays,
+    instTitlePrefix,
+  ]);
 
   const handleCreateInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -118,7 +187,7 @@ export function FinanceAndReportsView({
       });
       onNotify('تم إصدار الفاتورة وتسجيل المعاملة المالية بنجاح.');
       setShowInvoiceModal(false);
-      loadAll();
+      void loadAll();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'تعذر إصدار الفاتورة.', 'error');
     }
@@ -137,12 +206,107 @@ export function FinanceAndReportsView({
           idempotencyKey,
         }),
       });
-      onNotify('تم تسجيل الدفعة المالية وتحديث رصيد الفاتورة ذرياً (Transaction).');
+      onNotify('تم تسجيل الدفعة المالية وتحديث رصيد الفاتورة ذرياً.');
       setPaymentTarget(null);
-      loadAll();
+      void loadAll();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'تعذر تسجيل الدفعة.', 'error');
     }
+  };
+
+  const handleSaveInstallmentPlan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!installmentTargetInvoice) return;
+    try {
+      await apiFetch(`/api/finance/invoices/${installmentTargetInvoice.id}/installments`, {
+        method: 'POST',
+        body: JSON.stringify({
+          count: Number(instCount),
+          firstDueDate: instFirstDueDate,
+          intervalDays: Number(instIntervalDays),
+          titlePrefix: instTitlePrefix,
+        }),
+      });
+      onNotify(
+        `تم إنشاء جدول الأقساط (${instCount} دفعات) للفاتورة ${installmentTargetInvoice.invoiceNumber}.`,
+      );
+      setInstallmentTargetInvoice(null);
+      setTab('installments');
+      await loadAll();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذر حفظ خطة التقسيط.', 'error');
+    }
+  };
+
+  const handleCollectInstallment = async (instRow: any) => {
+    setCollectingInstId(instRow.id);
+    try {
+      await apiFetch(`/api/finance/installments/${instRow.id}/pay`, {
+        method: 'POST',
+        body: JSON.stringify({
+          paymentMethod: 'CASH',
+          idempotencyKey: `inst-ui-${instRow.id}-${Date.now()}`,
+        }),
+      });
+      onNotify(
+        `تم تحصيل ${instRow.title} وتحديث رصيد الفاتورة ${instRow.invoiceNumber} بنجاح.`,
+      );
+      await loadAll();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذر تحصيل القسط.', 'error');
+    } finally {
+      setCollectingInstId(null);
+    }
+  };
+
+  const openInvoiceWhatsApp = (inv: any) => {
+    const linkedUpcoming = (installmentsData.installments ?? [])
+      .filter((i: any) => i.invoiceId === inv.id && i.displayStatus !== 'PAID')
+      .map((i: any) => ({
+        title: i.title,
+        dueDate: i.dueDate,
+        amountFormatted: formatMoney(i.amount, activeCurrency),
+      }));
+
+    const message = buildInvoiceWhatsAppMessage({
+      clinicName: clinicNameAr,
+      patientName: inv.patientName,
+      invoiceNumber: inv.invoiceNumber,
+      totalAmountFormatted: formatMoney(inv.totalAmount, activeCurrency),
+      paidAmountFormatted: formatMoney(inv.paidAmount, activeCurrency),
+      remainingAmountFormatted: formatMoney(inv.remainingAmount, activeCurrency),
+      statusLabelAr: formatInvoiceStatusAr(inv.status),
+      upcomingInstallments: linkedUpcoming,
+    });
+
+    setWaPayload({
+      title: `إرسال ملخص الفاتورة ${inv.invoiceNumber} عبر واتساب`,
+      recipientName: inv.patientName,
+      phone: inv.patientPhone || '',
+      message,
+      currency: activeCurrency,
+    });
+  };
+
+  const openInstallmentReminderWhatsApp = (instRow: any) => {
+    const message = [
+      `مرحباً أ/ ${instRow.patientName}،`,
+      `تذكير ودي بموعد استحقاق دفعة خطتكم العلاجية في *${clinicNameAr}*:`,
+      `• الفاتورة: ${instRow.invoiceNumber}`,
+      `• الدفعة: ${instRow.title}`,
+      `• المبلغ المستحق: ${formatMoney(instRow.amount, activeCurrency)}`,
+      `• تاريخ الاستحقاق: ${instRow.dueDate}`,
+      '',
+      'نسعد بخدمتكم ونتمنى لكم دوام الصحة والعافية.',
+    ].join('\n');
+
+    setWaPayload({
+      title: `تذكير بقسط علاجي — ${instRow.invoiceNumber}`,
+      recipientName: instRow.patientName,
+      phone: instRow.patientPhone || '',
+      message,
+      currency: activeCurrency,
+    });
   };
 
   const handleCreateExpense = async (e: React.FormEvent) => {
@@ -159,7 +323,7 @@ export function FinanceAndReportsView({
       setExpTitle('');
       setExpAmount(0);
       onNotify('تم تسجيل المصروف في دفتر الأستاذ.');
-      loadAll();
+      void loadAll();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'تعذر تسجيل المصروف.', 'error');
     }
@@ -200,17 +364,15 @@ export function FinanceAndReportsView({
     );
   };
 
-  const activeCurrency = finance?.currency ?? currency;
-
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-[#173D5A] dark:text-white">
-            المحاسبة والفواتير والتقارير التحليلية
+            المحاسبة والفواتير وتقسيط الخطط العلاجية
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            معاملات مالية آمنة بمعيار ACID مع دعم التصدير إلى Excel وCSV والطباعة PDF
+            معاملات مالية ذرية، جدولة أقساط علاجية وأسنان بتواريخ استحقاق، وإرسال ملخص الفواتير عبر واتساب
           </p>
         </div>
 
@@ -238,10 +400,10 @@ export function FinanceAndReportsView({
                 setInvForm({
                   patientId: patients[0]?.id ?? 0,
                   doctorId: doctors[0]?.id ?? 0,
-                  description: 'كشف طبي استشاري',
+                  description: 'خطة علاجية / تقويم وزراعة الأسنان',
                   unitPrice: Number(doctors[0]?.consultationFee ?? 600),
                   discountAmount: 0,
-                  initialPaidAmount: Number(doctors[0]?.consultationFee ?? 600),
+                  initialPaidAmount: 0,
                   paymentMethod: 'CASH',
                 });
                 setShowInvoiceModal(true);
@@ -261,23 +423,31 @@ export function FinanceAndReportsView({
           <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
             <div className="text-xs text-slate-500 dark:text-slate-400">إجمالي الفواتير الصادرة</div>
             <div className="mt-1 text-lg font-bold font-mono tabular-nums text-[#173D5A] dark:text-white">
-              <span className="bidi-ltr">{formatMoney(finance.summary.totalBilled, activeCurrency)}</span>
+              <span className="bidi-ltr">
+                {formatMoney(finance.summary.totalBilled, activeCurrency)}
+              </span>
             </div>
           </div>
           <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
             <div className="text-xs text-slate-500 dark:text-slate-400">الإيرادات المحصلة</div>
             <div className="mt-1 text-lg font-bold font-mono tabular-nums text-[#22A06B]">
-              <span className="bidi-ltr">{formatMoney(finance.summary.totalCollected, activeCurrency)}</span>
+              <span className="bidi-ltr">
+                {formatMoney(finance.summary.totalCollected, activeCurrency)}
+              </span>
             </div>
           </div>
           <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
             <div className="text-xs text-slate-500 dark:text-slate-400">ذمم المرضى المتبقية</div>
             <div className="mt-1 text-lg font-bold font-mono tabular-nums text-[#E6A23C]">
-              <span className="bidi-ltr">{formatMoney(finance.summary.totalReceivables, activeCurrency)}</span>
+              <span className="bidi-ltr">
+                {formatMoney(finance.summary.totalReceivables, activeCurrency)}
+              </span>
             </div>
           </div>
           <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-            <div className="text-xs text-slate-500 dark:text-slate-400">المصروفات ومستحقات الأطباء</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              المصروفات ومستحقات الأطباء
+            </div>
             <div className="mt-1 text-lg font-bold font-mono tabular-nums text-[#DC5252]">
               <span className="bidi-ltr">
                 {formatMoney(
@@ -288,7 +458,9 @@ export function FinanceAndReportsView({
             </div>
           </div>
           <div className="col-span-2 lg:col-span-1 p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-            <div className="text-xs text-slate-500 dark:text-slate-400">صافي الربح بعد المستحقات</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              صافي الربح بعد المستحقات
+            </div>
             <div
               className={`mt-1 text-lg font-bold font-mono tabular-nums ${
                 Number(finance.summary.netProfit) >= 0
@@ -296,7 +468,9 @@ export function FinanceAndReportsView({
                   : 'text-[#DC5252]'
               }`}
             >
-              <span className="bidi-ltr">{formatMoney(finance.summary.netProfit, activeCurrency)}</span>
+              <span className="bidi-ltr">
+                {formatMoney(finance.summary.netProfit, activeCurrency)}
+              </span>
             </div>
           </div>
         </div>
@@ -306,6 +480,10 @@ export function FinanceAndReportsView({
       <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800 rounded-xl max-w-full overflow-x-auto no-scrollbar w-fit text-xs">
         {[
           { id: 'invoices', label: 'الفواتير والمدفوعات' },
+          {
+            id: 'installments',
+            label: `خطط التقسيط والاستحقاقات (${installmentsData.installments.length})`,
+          },
           { id: 'expenses', label: 'المصروفات ومستحقات الأطباء' },
           { id: 'reports', label: 'مركز التقارير الشامل' },
         ].map((t) => (
@@ -397,21 +575,42 @@ export function FinanceAndReportsView({
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 pt-0.5">
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
                           {canWriteFinance && Number(inv.remainingAmount) > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPaymentTarget(inv);
-                                setPaymentAmount(Number(inv.remainingAmount));
-                                setIdempotencyKey(`pay-${inv.id}-${Date.now()}`);
-                              }}
-                              className="flex-1 min-h-10 px-3 py-2 rounded-lg bg-[#22A06B] text-white font-semibold inline-flex items-center justify-center gap-1.5"
-                            >
-                              <CreditCard className="w-3.5 h-3.5" />
-                              <span>تحصيل دفعة</span>
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPaymentTarget(inv);
+                                  setPaymentAmount(Number(inv.remainingAmount));
+                                  setIdempotencyKey(`pay-${inv.id}-${Date.now()}`);
+                                }}
+                                className="flex-1 min-h-10 px-3 py-2 rounded-lg bg-[#22A06B] text-white font-semibold inline-flex items-center justify-center gap-1.5"
+                              >
+                                <CreditCard className="w-3.5 h-3.5" />
+                                <span>تحصيل</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setInstallmentTargetInvoice(inv);
+                                  setInstTitlePrefix(`خطة سداد ${inv.invoiceNumber}`);
+                                }}
+                                className="min-h-10 px-3 py-2 rounded-lg border border-[#173D5A] dark:border-[#4DB7BD] text-[#173D5A] dark:text-[#8CE6EC] font-semibold inline-flex items-center justify-center gap-1"
+                              >
+                                <CalendarClock className="w-3.5 h-3.5" />
+                                <span>جدولة أقساط</span>
+                              </button>
+                            </>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => openInvoiceWhatsApp(inv)}
+                            className="min-h-10 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-[#22A06B] font-semibold inline-flex items-center justify-center gap-1"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>واتساب</span>
+                          </button>
                           <button
                             type="button"
                             aria-label={`طباعة فاتورة ${inv.invoiceNumber}`}
@@ -423,13 +622,15 @@ export function FinanceAndReportsView({
                                 `الإجمالي قبل الخصم: ${formatMoney(inv.subtotal, activeCurrency)}`,
                                 `الخصم: ${formatMoney(inv.discountAmount, activeCurrency)}`,
                                 `الإجمالي النهائي: ${formatMoney(inv.totalAmount, activeCurrency)}`,
-                                `المدفوع: ${formatMoney(inv.paidAmount, activeCurrency)} | المتبقي: ${formatMoney(inv.remainingAmount, activeCurrency)}`,
+                                `المدفوع: ${formatMoney(inv.paidAmount, activeCurrency)} | المتبقي: ${formatMoney(
+                                  inv.remainingAmount,
+                                  activeCurrency,
+                                )}`,
                               ])
                             }
                             className="min-h-10 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center gap-1.5"
                           >
                             <Printer className="w-3.5 h-3.5" />
-                            <span>طباعة</span>
                           </button>
                         </div>
                       </div>
@@ -460,13 +661,19 @@ export function FinanceAndReportsView({
                             <td className="py-3 px-4 font-semibold">{inv.patientName}</td>
                             <td className="py-3 px-4 text-slate-500">{inv.doctorName}</td>
                             <td className="py-3 px-4 font-mono tabular-nums">
-                              <span className="bidi-ltr">{formatMoney(inv.totalAmount, activeCurrency)}</span>
+                              <span className="bidi-ltr">
+                                {formatMoney(inv.totalAmount, activeCurrency)}
+                              </span>
                             </td>
                             <td className="py-3 px-4 font-mono tabular-nums text-[#22A06B]">
-                              <span className="bidi-ltr">{formatMoney(inv.paidAmount, activeCurrency)}</span>
+                              <span className="bidi-ltr">
+                                {formatMoney(inv.paidAmount, activeCurrency)}
+                              </span>
                             </td>
                             <td className="py-3 px-4 font-mono tabular-nums text-[#DC5252]">
-                              <span className="bidi-ltr">{formatMoney(inv.remainingAmount, activeCurrency)}</span>
+                              <span className="bidi-ltr">
+                                {formatMoney(inv.remainingAmount, activeCurrency)}
+                              </span>
                             </td>
                             <td
                               className={`py-3 px-4 font-semibold ${
@@ -482,32 +689,69 @@ export function FinanceAndReportsView({
                             <td className="py-3 px-4 text-end">
                               <div className="inline-flex items-center gap-1.5">
                                 {canWriteFinance && Number(inv.remainingAmount) > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setPaymentTarget(inv);
-                                      setPaymentAmount(Number(inv.remainingAmount));
-                                      setIdempotencyKey(`pay-${inv.id}-${Date.now()}`);
-                                    }}
-                                    className="px-2.5 py-1 rounded-lg bg-[#22A06B] text-white font-semibold inline-flex items-center gap-1"
-                                  >
-                                    <CreditCard className="w-3 h-3" />
-                                    <span>تحصيل دفعة</span>
-                                  </button>
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setPaymentTarget(inv);
+                                        setPaymentAmount(Number(inv.remainingAmount));
+                                        setIdempotencyKey(`pay-${inv.id}-${Date.now()}`);
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg bg-[#22A06B] text-white font-semibold inline-flex items-center gap-1"
+                                    >
+                                      <CreditCard className="w-3 h-3" />
+                                      <span>تحصيل</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setInstallmentTargetInvoice(inv);
+                                        setInstTitlePrefix(`خطة سداد ${inv.invoiceNumber}`);
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg border border-[#173D5A] dark:border-[#4DB7BD] text-[#173D5A] dark:text-[#8CE6EC] font-semibold inline-flex items-center gap-1"
+                                    >
+                                      <CalendarClock className="w-3 h-3" />
+                                      <span>جدولة أقساط</span>
+                                    </button>
+                                  </>
                                 )}
+                                <button
+                                  type="button"
+                                  aria-label={`إرسال ملخص فاتورة ${inv.invoiceNumber} عبر واتساب`}
+                                  onClick={() => openInvoiceWhatsApp(inv)}
+                                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[#22A06B] hover:bg-emerald-50 dark:hover:bg-emerald-950/30 font-semibold inline-flex items-center gap-1"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                  <span>واتساب</span>
+                                </button>
                                 <button
                                   type="button"
                                   aria-label={`طباعة فاتورة ${inv.invoiceNumber}`}
                                   onClick={() =>
-                                    onRequestPrint(`فاتورة ضريبية / طبية — ${inv.invoiceNumber}`, [
-                                      `رقم الفاتورة: ${inv.invoiceNumber}`,
-                                      `المريض: ${inv.patientName} (${inv.patientMrn})`,
-                                      `الطبيب: ${inv.doctorName}`,
-                                      `الإجمالي قبل الخصم: ${formatMoney(inv.subtotal, activeCurrency)}`,
-                                      `الخصم: ${formatMoney(inv.discountAmount, activeCurrency)}`,
-                                      `الإجمالي النهائي: ${formatMoney(inv.totalAmount, activeCurrency)}`,
-                                      `المدفوع: ${formatMoney(inv.paidAmount, activeCurrency)} | المتبقي: ${formatMoney(inv.remainingAmount, activeCurrency)}`,
-                                    ])
+                                    onRequestPrint(
+                                      `فاتورة ضريبية / طبية — ${inv.invoiceNumber}`,
+                                      [
+                                        `رقم الفاتورة: ${inv.invoiceNumber}`,
+                                        `المريض: ${inv.patientName} (${inv.patientMrn})`,
+                                        `الطبيب: ${inv.doctorName}`,
+                                        `الإجمالي قبل الخصم: ${formatMoney(
+                                          inv.subtotal,
+                                          activeCurrency,
+                                        )}`,
+                                        `الخصم: ${formatMoney(inv.discountAmount, activeCurrency)}`,
+                                        `الإجمالي النهائي: ${formatMoney(
+                                          inv.totalAmount,
+                                          activeCurrency,
+                                        )}`,
+                                        `المدفوع: ${formatMoney(
+                                          inv.paidAmount,
+                                          activeCurrency,
+                                        )} | المتبقي: ${formatMoney(
+                                          inv.remainingAmount,
+                                          activeCurrency,
+                                        )}`,
+                                      ],
+                                    )
                                   }
                                   className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700"
                                 >
@@ -525,6 +769,138 @@ export function FinanceAndReportsView({
             </div>
           )}
 
+          {tab === 'installments' && (
+            <div className="space-y-4">
+              {installmentsData.summary && (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs">
+                  <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <div className="text-slate-500 dark:text-slate-400">
+                      إجمالي الأقساط المجدولة
+                    </div>
+                    <div className="mt-1 text-base font-bold font-mono tabular-nums text-[#173D5A] dark:text-white">
+                      {formatMoney(installmentsData.summary.totalScheduled, activeCurrency)}
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <div className="text-slate-500 dark:text-slate-400">المحصل من الأقساط</div>
+                    <div className="mt-1 text-base font-bold font-mono tabular-nums text-[#22A06B]">
+                      {formatMoney(
+                        installmentsData.summary.totalPaidViaInstallments,
+                        activeCurrency,
+                      )}
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <div className="text-slate-500 dark:text-slate-400">أقساط مستحقة قادمة</div>
+                    <div className="mt-1 text-base font-bold font-mono tabular-nums text-[#E6A23C]">
+                      {formatMoney(installmentsData.summary.totalUpcoming, activeCurrency)}
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <div className="text-slate-500 dark:text-slate-400">
+                      أقساط متأخرة ({installmentsData.summary.overdueCount})
+                    </div>
+                    <div className="mt-1 text-base font-bold font-mono tabular-nums text-[#DC5252]">
+                      {formatMoney(installmentsData.summary.totalOverdue, activeCurrency)}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
+                {installmentsData.installments.length === 0 ? (
+                  <div className="p-10 text-center space-y-3 text-xs">
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      لا توجد خطط تقسيط مجدولة حالياً. يمكنك النقر على «جدولة أقساط» أمام أي فاتورة غير مسددة بالكامل.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setTab('invoices')}
+                      className="px-4 py-2 rounded-lg bg-[#173D5A] text-white font-semibold"
+                    >
+                      عرض الفواتير القابلة للتقسيط
+                    </button>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-start">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-slate-500">
+                          <th className="py-3 px-4 text-start">تاريخ الاستحقاق</th>
+                          <th className="py-3 px-4 text-start">المريض والفاتورة</th>
+                          <th className="py-3 px-4 text-start">بيان القسط</th>
+                          <th className="py-3 px-4 text-start">قيمة القسط</th>
+                          <th className="py-3 px-4 text-start">حالة السداد</th>
+                          <th className="py-3 px-4 text-end">إجراءات التحصيل والتذكير</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {installmentsData.installments.map((inst: any) => (
+                          <tr key={inst.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                            <td className="py-3 px-4 font-mono tabular-nums font-semibold">
+                              <span className="bidi-ltr">{inst.dueDate}</span>
+                            </td>
+                            <td className="py-3 px-4">
+                              <div className="font-semibold text-slate-900 dark:text-white">
+                                {inst.patientName}
+                              </div>
+                              <div className="font-mono text-slate-500">
+                                <span className="bidi-ltr">{inst.invoiceNumber}</span> ·{' '}
+                                <span className="bidi-ltr">{inst.patientPhone}</span>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 font-medium text-slate-700 dark:text-slate-200">
+                              {inst.title}
+                            </td>
+                            <td className="py-3 px-4 font-mono tabular-nums font-bold text-[#173D5A] dark:text-[#8CE6EC]">
+                              <span className="bidi-ltr">
+                                {formatMoney(inst.amount, activeCurrency)}
+                              </span>
+                            </td>
+                            <td
+                              className={`py-3 px-4 font-semibold ${
+                                inst.displayStatus === 'PAID'
+                                  ? 'text-[#22A06B]'
+                                  : inst.displayStatus === 'OVERDUE'
+                                  ? 'text-[#DC5252]'
+                                  : 'text-[#E6A23C]'
+                              }`}
+                            >
+                              {INSTALLMENT_STATUS_AR[inst.displayStatus] ?? inst.displayStatus}
+                            </td>
+                            <td className="py-3 px-4 text-end">
+                              <div className="inline-flex items-center gap-1.5">
+                                {canWriteFinance && inst.displayStatus !== 'PAID' && (
+                                  <button
+                                    type="button"
+                                    disabled={collectingInstId === inst.id}
+                                    onClick={() => void handleCollectInstallment(inst)}
+                                    className="px-3 py-1.5 rounded-lg bg-[#22A06B] hover:bg-[#1B8457] text-white font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                                  >
+                                    <CreditCard className="w-3.5 h-3.5" />
+                                    <span>تحصيل القسط</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openInstallmentReminderWhatsApp(inst)}
+                                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[#22A06B] hover:bg-emerald-50 dark:hover:bg-emerald-950/30 font-semibold inline-flex items-center gap-1"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                  <span>تذكير واتساب</span>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {tab === 'expenses' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
@@ -533,13 +909,17 @@ export function FinanceAndReportsView({
                   <span>سجل المصروفات والرواتب</span>
                 </h2>
                 {(finance?.expenses ?? []).length === 0 ? (
-                  <p className="text-xs text-slate-500 py-4 text-center">لا توجد مصروفات مسجلة حالياً.</p>
+                  <p className="text-xs text-slate-500 py-4 text-center">
+                    لا توجد مصروفات مسجلة حالياً.
+                  </p>
                 ) : (
                   <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
                     {(finance?.expenses ?? []).map((e: any) => (
                       <div key={e.id} className="py-2.5 flex items-center justify-between gap-2">
                         <div>
-                          <div className="font-semibold text-slate-900 dark:text-white">{e.title}</div>
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {e.title}
+                          </div>
                           <div className="text-slate-500 dark:text-slate-400">
                             {formatExpenseCategoryAr(e.category)} ·{' '}
                             <span className="bidi-ltr font-mono">{e.expenseDate}</span>
@@ -601,7 +981,9 @@ export function FinanceAndReportsView({
               </div>
 
               <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
-                <h2 className="text-base font-bold text-[#173D5A] dark:text-white">مستحقات وعمولات الأطباء</h2>
+                <h2 className="text-base font-bold text-[#173D5A] dark:text-white">
+                  مستحقات وعمولات الأطباء
+                </h2>
                 {(finance?.commissions ?? []).length === 0 ? (
                   <p className="text-xs text-slate-500 py-4 text-center">
                     لا توجد عمولات أطباء مستحقة حتى الآن.
@@ -611,7 +993,9 @@ export function FinanceAndReportsView({
                     {(finance?.commissions ?? []).map((c: any) => (
                       <div key={c.id} className="py-2.5 flex items-center justify-between gap-2">
                         <div>
-                          <div className="font-semibold text-slate-900 dark:text-white">{c.doctorName}</div>
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {c.doctorName}
+                          </div>
                           <div className="text-slate-500 dark:text-slate-400">
                             فاتورة <span className="bidi-ltr font-mono">#{c.invoiceId}</span> ·{' '}
                             {formatCommissionStatusAr(c.status)}
@@ -634,15 +1018,18 @@ export function FinanceAndReportsView({
                 <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
                   التقارير التحليلية غير متاحة حالياً
                 </p>
-                <p>تأكد من امتلاك صلاحية استعراض التقارير (reports:read) أو أعد تحديث الصفحة.</p>
+                <p>
+                  تأكد من امتلاك صلاحية استعراض التقارير (reports:read) أو أعد تحديث الصفحة.
+                </p>
               </div>
             ) : (
               <div className="space-y-5">
-                {/* Report Filter Bar */}
                 <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div className="flex flex-wrap items-center gap-3">
                     <div>
-                      <label htmlFor="rep-from" className="me-1.5 text-slate-500">من تاريخ:</label>
+                      <label htmlFor="rep-from" className="me-1.5 text-slate-500">
+                        من تاريخ:
+                      </label>
                       <input
                         id="rep-from"
                         type="date"
@@ -652,7 +1039,9 @@ export function FinanceAndReportsView({
                       />
                     </div>
                     <div>
-                      <label htmlFor="rep-to" className="me-1.5 text-slate-500">إلى تاريخ:</label>
+                      <label htmlFor="rep-to" className="me-1.5 text-slate-500">
+                        إلى تاريخ:
+                      </label>
                       <input
                         id="rep-to"
                         type="date"
@@ -679,14 +1068,26 @@ export function FinanceAndReportsView({
                   <button
                     type="button"
                     onClick={() =>
-                      onRequestPrint(`التقرير الطبي والمالي والتشغيلي الشامل (${fromDate} إلى ${toDate})`, [
-                        `إجمالي المواعيد في الفترة: ${reportData.medical.totalAppointments} | الزيارات المكتملة: ${reportData.medical.totalVisits}`,
-                        `نسبة حضور المواعيد: ${reportData.operational.attendanceRatePercent}%`,
-                        `طلبات التحاليل: ${reportData.medical.totalLabOrders} | طلبات الأشعة: ${reportData.medical.totalRadiologyOrders}`,
-                        `إجمالي الإيرادات المحصلة: ${formatMoney(reportData.financial.totalRevenue, activeCurrency)}`,
-                        `إجمالي المصروفات: ${formatMoney(reportData.financial.totalExpenses, activeCurrency)}`,
-                        `المديونيات المستحقة: ${formatMoney(reportData.financial.outstandingDebt, activeCurrency)}`,
-                      ])
+                      onRequestPrint(
+                        `التقرير الطبي والمالي والتشغيلي الشامل (${fromDate} إلى ${toDate})`,
+                        [
+                          `إجمالي المواعيد في الفترة: ${reportData.medical.totalAppointments} | الزيارات المكتملة: ${reportData.medical.totalVisits}`,
+                          `نسبة حضور المواعيد: ${reportData.operational.attendanceRatePercent}%`,
+                          `طلبات التحاليل: ${reportData.medical.totalLabOrders} | طلبات الأشعة: ${reportData.medical.totalRadiologyOrders}`,
+                          `إجمالي الإيرادات المحصلة: ${formatMoney(
+                            reportData.financial.totalRevenue,
+                            activeCurrency,
+                          )}`,
+                          `إجمالي المصروفات: ${formatMoney(
+                            reportData.financial.totalExpenses,
+                            activeCurrency,
+                          )}`,
+                          `المديونيات المستحقة: ${formatMoney(
+                            reportData.financial.outstandingDebt,
+                            activeCurrency,
+                          )}`,
+                        ],
+                      )
                     }
                     className="px-4 py-2 rounded-lg bg-[#173D5A] text-white font-semibold inline-flex items-center gap-1.5"
                   >
@@ -695,10 +1096,10 @@ export function FinanceAndReportsView({
                   </button>
                 </div>
 
-                {/* Doctor Breakdown Table */}
                 <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                   <h2 className="text-base font-bold text-[#173D5A] dark:text-white mb-3">
-                    تحليل أداء الأطباء والإيرادات ونسب الحضور ({reportData.operational.attendanceRatePercent}% حضور عام)
+                    تحليل أداء الأطباء والإيرادات ونسب الحضور (
+                    {reportData.operational.attendanceRatePercent}% حضور عام)
                   </h2>
                   {(reportData.operational.byDoctor ?? []).length === 0 ? (
                     <p className="text-xs text-slate-500 py-6 text-center">
@@ -727,10 +1128,14 @@ export function FinanceAndReportsView({
                               <td className="py-2.5">{row.appointments}</td>
                               <td className="py-2.5">{row.completed}</td>
                               <td className="py-2.5">
-                                <span className="bidi-ltr">{formatMoney(row.billed, activeCurrency)}</span>
+                                <span className="bidi-ltr">
+                                  {formatMoney(row.billed, activeCurrency)}
+                                </span>
                               </td>
                               <td className="py-2.5 text-[#22A06B] font-semibold">
-                                <span className="bidi-ltr">{formatMoney(row.collected, activeCurrency)}</span>
+                                <span className="bidi-ltr">
+                                  {formatMoney(row.collected, activeCurrency)}
+                                </span>
                               </td>
                             </tr>
                           ))}
@@ -754,7 +1159,9 @@ export function FinanceAndReportsView({
         >
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-6 space-y-4 text-xs max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
-              <h2 className="text-lg font-bold text-[#173D5A] dark:text-white">إصدار فاتورة طبية جديدة</h2>
+              <h2 className="text-lg font-bold text-[#173D5A] dark:text-white">
+                إصدار فاتورة طبية جديدة
+              </h2>
               <button
                 type="button"
                 aria-label="إغلاق نافذة الفاتورة"
@@ -766,7 +1173,9 @@ export function FinanceAndReportsView({
             </div>
             <form onSubmit={handleCreateInvoice} className="space-y-3">
               <div>
-                <label htmlFor="inv-pat" className="block font-semibold mb-1">المريض *</label>
+                <label htmlFor="inv-pat" className="block font-semibold mb-1">
+                  المريض *
+                </label>
                 <select
                   id="inv-pat"
                   value={invForm.patientId}
@@ -781,7 +1190,9 @@ export function FinanceAndReportsView({
                 </select>
               </div>
               <div>
-                <label htmlFor="inv-doc" className="block font-semibold mb-1">الطبيب المعالج</label>
+                <label htmlFor="inv-doc" className="block font-semibold mb-1">
+                  الطبيب المعالج
+                </label>
                 <select
                   id="inv-doc"
                   value={invForm.doctorId}
@@ -796,7 +1207,9 @@ export function FinanceAndReportsView({
                 </select>
               </div>
               <div>
-                <label htmlFor="inv-desc" className="block font-semibold mb-1">بيان الخدمة الطبية *</label>
+                <label htmlFor="inv-desc" className="block font-semibold mb-1">
+                  بيان الخدمة الطبية *
+                </label>
                 <input
                   id="inv-desc"
                   type="text"
@@ -808,7 +1221,9 @@ export function FinanceAndReportsView({
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
-                  <label htmlFor="inv-price" className="block font-semibold mb-1">القيمة</label>
+                  <label htmlFor="inv-price" className="block font-semibold mb-1">
+                    القيمة
+                  </label>
                   <input
                     id="inv-price"
                     type="number"
@@ -818,28 +1233,38 @@ export function FinanceAndReportsView({
                   />
                 </div>
                 <div>
-                  <label htmlFor="inv-disc" className="block font-semibold mb-1">الخصم</label>
+                  <label htmlFor="inv-disc" className="block font-semibold mb-1">
+                    الخصم
+                  </label>
                   <input
                     id="inv-disc"
                     type="number"
                     value={invForm.discountAmount}
-                    onChange={(e) => setInvForm({ ...invForm, discountAmount: Number(e.target.value) })}
+                    onChange={(e) =>
+                      setInvForm({ ...invForm, discountAmount: Number(e.target.value) })
+                    }
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-2 font-mono"
                   />
                 </div>
                 <div>
-                  <label htmlFor="inv-paid" className="block font-semibold mb-1">المدفوع الآن</label>
+                  <label htmlFor="inv-paid" className="block font-semibold mb-1">
+                    المدفوع الآن
+                  </label>
                   <input
                     id="inv-paid"
                     type="number"
                     value={invForm.initialPaidAmount}
-                    onChange={(e) => setInvForm({ ...invForm, initialPaidAmount: Number(e.target.value) })}
+                    onChange={(e) =>
+                      setInvForm({ ...invForm, initialPaidAmount: Number(e.target.value) })
+                    }
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-2 font-mono"
                   />
                 </div>
               </div>
               <div>
-                <label htmlFor="inv-method" className="block font-semibold mb-1">طريقة الدفع</label>
+                <label htmlFor="inv-method" className="block font-semibold mb-1">
+                  طريقة الدفع
+                </label>
                 <select
                   id="inv-method"
                   value={invForm.paymentMethod}
@@ -892,7 +1317,9 @@ export function FinanceAndReportsView({
             </p>
             <form onSubmit={handleRecordPayment} className="space-y-3">
               <div>
-                <label htmlFor="pay-amt" className="block font-semibold mb-1">قيمة الدفعة *</label>
+                <label htmlFor="pay-amt" className="block font-semibold mb-1">
+                  قيمة الدفعة *
+                </label>
                 <input
                   id="pay-amt"
                   type="number"
@@ -905,7 +1332,9 @@ export function FinanceAndReportsView({
                 />
               </div>
               <div>
-                <label htmlFor="pay-mth" className="block font-semibold mb-1">وسيلة السداد</label>
+                <label htmlFor="pay-mth" className="block font-semibold mb-1">
+                  وسيلة السداد
+                </label>
                 <select
                   id="pay-mth"
                   value={paymentMethod}
@@ -937,6 +1366,147 @@ export function FinanceAndReportsView({
           </div>
         </div>
       )}
+
+      {/* Modal: Schedule Treatment & Dental Installments */}
+      {installmentTargetInvoice && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="جدولة أقساط الفاتورة"
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 overflow-y-auto"
+        >
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-6 space-y-4 text-xs max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-[#173D5A] dark:text-white">
+                  جدولة تقسيط الرصيد المتبقي — {installmentTargetInvoice.invoiceNumber}
+                </h2>
+                <p className="text-slate-500 mt-0.5">
+                  المريض: {installmentTargetInvoice.patientName} · المتبقي للتقسيط:{' '}
+                  <strong className="font-mono tabular-nums text-[#DC5252]">
+                    {formatMoney(installmentTargetInvoice.remainingAmount, activeCurrency)}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="إغلاق نافذة التقسيط"
+                onClick={() => setInstallmentTargetInvoice(null)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveInstallmentPlan} className="space-y-3.5">
+              <div>
+                <label htmlFor="inst-title" className="block font-semibold mb-1">
+                  عنوان الخطة العلاجية (يظهر في إيصال المريض وواتساب)
+                </label>
+                <input
+                  id="inst-title"
+                  type="text"
+                  required
+                  value={instTitlePrefix}
+                  onChange={(e) => setInstTitlePrefix(e.target.value)}
+                  placeholder="مثال: تقويم الأسنان / جلسات العلاج الطبيعي"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label htmlFor="inst-count" className="block font-semibold mb-1">
+                    عدد الأقساط (2 – 24)
+                  </label>
+                  <input
+                    id="inst-count"
+                    type="number"
+                    min={2}
+                    max={24}
+                    required
+                    value={instCount}
+                    onChange={(e) => setInstCount(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="inst-interval" className="block font-semibold mb-1">
+                    دورية الاستحقاق
+                  </label>
+                  <select
+                    id="inst-interval"
+                    value={instIntervalDays}
+                    onChange={(e) => setInstIntervalDays(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2"
+                  >
+                    <option value={30}>شهري (كل 30 يوماً)</option>
+                    <option value={15}>نصف شهري (كل 15 يوماً)</option>
+                    <option value={7}>أسبوعي (كل 7 أيام)</option>
+                    <option value={60}>كل شهرين (60 يوماً)</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="inst-first-date" className="block font-semibold mb-1">
+                    تاريخ أول قسط *
+                  </label>
+                  <input
+                    id="inst-first-date"
+                    type="date"
+                    required
+                    value={instFirstDueDate}
+                    onChange={(e) => setInstFirstDueDate(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-2 font-mono tabular-nums"
+                  />
+                </div>
+              </div>
+
+              {previewInstallments.length > 0 && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                  <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-800/60 font-semibold text-slate-700 dark:text-slate-200">
+                    معاينة جدول الاستحقاقات قبل الاعتماد
+                  </div>
+                  <div className="max-h-44 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                    {previewInstallments.map((pRow) => (
+                      <div
+                        key={pRow.installmentNumber}
+                        className="px-3.5 py-2 flex items-center justify-between gap-2"
+                      >
+                        <span className="truncate">{pRow.title}</span>
+                        <div className="flex items-center gap-3 font-mono tabular-nums shrink-0">
+                          <span className="text-slate-500">{pRow.dueDate}</span>
+                          <span className="font-bold text-[#173D5A] dark:text-[#8CE6EC]">
+                            {formatMoney(pRow.amount, activeCurrency)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setInstallmentTargetInvoice(null)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-lg bg-[#173D5A] hover:bg-[#102B40] text-white font-semibold"
+                >
+                  اعتماد جدول الأقساط
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* WhatsApp Summary & Reminder Modal */}
+      <WhatsAppShareModal payload={waPayload} onClose={() => setWaPayload(null)} />
     </div>
   );
 }

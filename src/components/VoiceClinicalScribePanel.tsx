@@ -60,6 +60,7 @@ interface VoiceClinicalScribePanelProps {
   canUseAi: boolean;
   initialSpecialtyCode?: MedicalSpecialtyCode;
   initialPatientId?: number;
+  enabledSpecialtyCodes?: MedicalSpecialtyCode[];
   onNotify: (msg: string, type?: 'success' | 'error') => void;
   onDataChanged?: () => void;
 }
@@ -71,6 +72,24 @@ const SAMPLE_CLINICAL_DICTATIONS: Record<string, string> = {
     'المريضة حضرت ترغب في إغلاق الفراغ الوسطي بين القواطع العلوية وتحسين لون الأسنان. بالفحص داخل الفم اللثة وردية سليمة بدون نزف سبر، يوجد فراغ وسطي 1.2 مم بين السن 11 والسن 21 ودرجة اللون الحالية A3 مع حشوة كومبوزيت مستقرة بالرحى 16 وتسوس إطباقي سطحي بالرحى السفلية 36. الخطة المقترحة ترميم السن 36 أولاً ثم تبييض تمهيدي وقشور خزفية محافظة للقوس الأمامي 13 إلى 23.',
   INTERNAL_MEDICINE:
     'المريض يراجع لمتابعة السكري من النوع الثاني مع شعور بالعطش المتكرر خلال الأسبوعين الماضيين. الفحص السريري مستقر والحرارة طبيعية وفحص القدمين سليم مع نبض طرفي محسوس. يُوصى بطلب تحليل السكر التراكمي HbA1c وتحليل وظائف الكلى ومراجعة الالتزام بجرعة الميتفورمين والنظام الغذائي.',
+  OPHTHALMOLOGY:
+    'المريض يشكو من تشوش تدريجي في الرؤية القريبة وإجهاد بصري مسائي. بالفحص بالمصباح الشقي القرنية شفافة والحجرة الأمامية منتظمة، حدة الإبصار بعد التصحيح 6/6 بالعينين وضغط العين 17 مم زئبق باليمنى و16 باليسرى وفحص قاع العين يظهر قرصاً بصرياً سليم الحواف. التقييم إجهاد بصري وجفاف دمعي خفيف، يُوصى بقطرات مرطبة خالية من المواد الحافظة ومتابعة دورية بعد 3 أشهر.',
+  DERMATOLOGY:
+    'المريضة تراجع لظهور آفة صبغية بنية أعلى الكتف الأيسر منذ أربعة أشهر. بالفحص الديرموسكوبي القطر 4.2 مم والحواف منتظمة والتصبغ متجانس بدون تقرح أو نزف. الانطباع السريري وحمة صبغية حميدة، يُوصى بالتوثيق الفوتوغرافي الدوري والوقاية الشمسية SPF 50+ وإعادة الفحص بعد 6 أشهر.',
+  PEDIATRICS:
+    'الطفل عمره ثلاث سنوات حضر مع والدته لمتابعة النمو وسعال جاف ليلي خفيف منذ يومين بدون حرارة. الوزن 14.5 كجم والطول 96 سم ضمن المنحنى الطبيعي والتطعيمات مكتملة وفحص الصدر والبلعوم سليم مع تهوية رئوية متناظرة. يُوصى بسوائل دافئة وغسول أنفي ملحي ومتابعة عند ظهور حرارة.',
+  OBGYN:
+    'المريضة في الأسبوع الثامن والعشرين من الحمل حضرت للمتابعة الروتينية وحركة الجنين جيدة. ضغط الدم 116/74 مم زئبق ونبض الجنين منتظم 144 بالدقيقة بدون وذمة أو زلال بالبول. يُوصى باستمرار مكملات الحديد والكالسيوم وإجراء سونار متابعة النمو بعد أربعة أسابيع.',
+  ORTHOPEDICS:
+    'المريض يشكو من ألم بمفصل الركبة اليمنى عند صعود السلم منذ ثلاثة أسابيع دون إصابة حادة. بالفحص لا يوجد انصباب مفصلي ومدى الثني النشط 115 درجة والأربطة مستقرة. التقييم خشونة مبكرة بمفصل الركبة، يُوصى ببرنامج تقوية العضلة الرباعية ومسكن موضعي وأشعة سينية بوضعية الوقوف.',
+  ENT:
+    'المريض يشكو من انسداد أنفي متناوب وضعف خفيف بالسمع بالأذن اليمنى منذ أسبوع. بتنظير الأذن غشاء الطبل سليم مع سائل مصلي خلف الطبل واحتقان بالقرينات الأنفية. التقييم التهاب أنف تحسسي مع اعتلال نفير أوستاش، يُوصى ببخاخ أنفي موضعي وغسول ملحي ومتابعة مخطط المعاوقة السمعية.',
+  RADIOLOGY:
+    'مراجعة أولية لأشعة الصدر الخلفية الأمامية لمريض يعاني من سعال مستمر: الساحتان الرئويتان صافيتان بدون ارتشاحات بؤرية والزاويتان الضلعيتان الحجابيتان حادتان وحجم ظل القلب ضمن الحدود الطبيعية. يوصى بربط النتيجة السريرية وتوقيع أخصائي الأشعة.',
+  PHYSIOTHERAPY:
+    'جلسة تقييم تأهيلي لآلام أسفل الظهر الميكانيكية: مستوى الألم 5 من 10 مع شد عضلي قطني ومحدودية خفيفة في الانحناء الأمامي وقوة عضلية كاملة بالأطراف السفلية. الخطة 6 جلسات علاج طبيعي تشمل تمارين الإطالة وتقوية الجذع وتصحيح وضعية الجلوس.',
+  COSMETIC_MEDICINE:
+    'استشارة تجميلية غير جراحية لتحسين خطوط الجبهة التعبيرية ونضارة البشرة من نوع فيتزباتريك الثالث بدون موانع استعمال أو التهاب جلدي نشط. الخطة جلسة حقن بوتوكس بجرعة محافظة مع شرح التعليمات بعد الجلسة والمتابعة بعد أسبوعين.',
 };
 
 export function VoiceClinicalScribePanel({
@@ -79,10 +98,23 @@ export function VoiceClinicalScribePanel({
   canUseAi,
   initialSpecialtyCode,
   initialPatientId,
+  enabledSpecialtyCodes,
   onNotify,
   onDataChanged,
 }: VoiceClinicalScribePanelProps) {
   const isAr = language === 'ar';
+
+  const availableSpecialties =
+    enabledSpecialtyCodes && enabledSpecialtyCodes.length > 0
+      ? MEDICAL_SPECIALTY_REGISTRY.filter((sp) => enabledSpecialtyCodes.includes(sp.code))
+      : MEDICAL_SPECIALTY_REGISTRY;
+
+  const resolveValidSpecialty = (preferred?: MedicalSpecialtyCode): MedicalSpecialtyCode => {
+    if (preferred && availableSpecialties.some((sp) => sp.code === preferred)) {
+      return preferred;
+    }
+    return availableSpecialties[0]?.code ?? 'INTERNAL_MEDICINE';
+  };
 
   const [patients, setPatients] = useState<PatientOption[]>([]);
   const [doctors, setDoctors] = useState<DoctorOption[]>([]);
@@ -91,8 +123,8 @@ export function VoiceClinicalScribePanel({
 
   const [selectedPatientId, setSelectedPatientId] = useState<number>(initialPatientId ?? 0);
   const [selectedDoctorId, setSelectedDoctorId] = useState<number>(0);
-  const [selectedSpecialty, setSelectedSpecialty] = useState<MedicalSpecialtyCode>(
-    initialSpecialtyCode ?? 'CARDIOLOGY',
+  const [selectedSpecialty, setSelectedSpecialty] = useState<MedicalSpecialtyCode>(() =>
+    resolveValidSpecialty(initialSpecialtyCode),
   );
   const [dictationText, setDictationText] = useState<string>('');
 
@@ -169,6 +201,16 @@ export function VoiceClinicalScribePanel({
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (initialSpecialtyCode && availableSpecialties.some((s) => s.code === initialSpecialtyCode)) {
+      setSelectedSpecialty(initialSpecialtyCode);
+      return;
+    }
+    if (!availableSpecialties.some((s) => s.code === selectedSpecialty)) {
+      setSelectedSpecialty(availableSpecialties[0]?.code ?? 'INTERNAL_MEDICINE');
+    }
+  }, [initialSpecialtyCode, enabledSpecialtyCodes]);
 
   useEffect(() => {
     void loadWorkspace();
@@ -442,10 +484,11 @@ export function VoiceClinicalScribePanel({
                 <select
                   id="scribe-specialty-select"
                   value={selectedSpecialty}
+                  disabled={availableSpecialties.length === 1}
                   onChange={(e) => setSelectedSpecialty(e.target.value as MedicalSpecialtyCode)}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-90"
                 >
-                  {MEDICAL_SPECIALTY_REGISTRY.map((sp) => (
+                  {availableSpecialties.map((sp) => (
                     <option key={sp.code} value={sp.code}>
                       {isAr ? sp.nameAr : sp.nameEn}
                     </option>

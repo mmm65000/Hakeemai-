@@ -16,38 +16,45 @@
 | `GEMINI_API_KEY` | Server-side `@google/genai` clinical & operational assistant calls | Yes |
 | `SQL_HOST` / `SQL_DB_NAME` / `SQL_USER` | Cloud SQL PostgreSQL connection parameters | Config |
 | `SQL_PASSWORD` | Cloud SQL runtime user password (`NOBYPASSRLS` recommended in prod) | Yes |
-| `APP_URL` | Canonical HTTPS custom domain (e.g. `https://app.hakeem-ai.com`) | Config |
+| `APP_URL` | Canonical HTTPS custom domain (`https://drhakeemai.com`) | Config |
 | `SUPER_ADMIN_EMAIL` | Platform owner email for SaaS console bootstrap | Config |
 | `GCS_MEDICAL_BUCKET` | Optional private GCS bucket name for external binary medical objects | Config |
 | `GCP_HEALTHCARE_DICOM_STORE` | Optional Cloud Healthcare API DICOMweb store URI | Config |
 
 ---
 
-## 3. Build, Containerize & Deploy to Cloud Run
+## 3. Publishing & Binding Custom Domain (`https://drhakeemai.com`)
 
-### A. Local / CI Production Verification
+### A. Publish via AI Studio / Google Cloud Run
+1. Click **Publish** in Google AI Studio to build (`npm run build`) and deploy the full-stack container (`npm start` -> `node server.ts`).
+2. In **Google Cloud Run -> Custom Domains** (or AI Studio Custom Domain settings), map:
+   - `drhakeemai.com` (apex domain -> `A` and `AAAA` records provided by Cloud Run)
+   - `www.drhakeemai.com` (`CNAME` -> `ghs.googlehosted.com.`)
+3. Google Cloud automatically provisions and renews the managed TLS/SSL certificate for `https://drhakeemai.com`.
+
+### B. Authorize Domain in Firebase Authentication & Google Search Console
+1. Open **Firebase Console -> Authentication -> Settings -> Authorized domains** and add:
+   - `drhakeemai.com`
+   - `www.drhakeemai.com`
+   *(Required for Google Sign-In popup/redirect on the custom domain).*
+2. Set environment variable `APP_URL=https://drhakeemai.com` (and verify `GEMINI_API_KEY` is configured in Secrets).
+3. Submit `https://drhakeemai.com/sitemap.xml` in **Google Search Console** to index the Arabic & English (`?lang=en`) pages and `FAQPage` / `SoftwareApplication` structured snippets.
+
+### C. Manual CLI Deployment Reference (`europe-west2` / `europe-west1`)
 ```bash
 npm ci
 npm run lint
 npm run build
-npx tsx --test src/utils/clinicalLogic.test.ts src/specialties/registry.test.ts src/utils/aiGovernanceLogic.test.ts
-```
-
-### B. Deploy Container to Google Cloud Run (`europe-west1`)
-```bash
-gcloud builds submit --tag europe-west1-docker.pkg.dev/$PROJECT_ID/hakeem/hakeem-ai:2.0.0
 
 gcloud run deploy hakeem-ai-prod \
-  --image europe-west1-docker.pkg.dev/$PROJECT_ID/hakeem/hakeem-ai:2.0.0 \
-  --region europe-west1 \
+  --source . \
+  --region europe-west2 \
   --platform managed \
   --port 3000 \
-  --add-cloudsql-instances $PROJECT_ID:europe-west1:$CLOUDSQL_INSTANCE \
-  --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,SQL_PASSWORD=SQL_PASSWORD:latest" \
-  --set-env-vars "NODE_ENV=production,APP_URL=https://app.hakeem-ai.com"
+  --set-env-vars "NODE_ENV=production,APP_URL=https://drhakeemai.com"
 ```
 
-### C. Health Check & Custom Domain
-- Cloud Run startup/liveness probe targets `GET /api/health` (`HTTP 200 {"status":"healthy"}`).
-- Map custom domain (`app.hakeem-ai.com`) via Cloud Run Domain Mappings or Global External Application Load Balancer with Google-managed TLS certificates and Cloud Armor rate limiting.
-- Portable Deployment: Because `server.ts` runs standard Node.js + Express + `pg`, the exact same `Dockerfile` runs unchanged on any Docker-compatible VPS with managed PostgreSQL 15+.
+### D. Health & SEO Endpoints
+- Readiness probe: `GET https://drhakeemai.com/api/health` (`HTTP 200 {"status":"healthy"}`)
+- Social share card (`1200x630`): `GET https://drhakeemai.com/og-drhakeemai.jpg`
+- Search crawler files: `GET https://drhakeemai.com/robots.txt` & `GET https://drhakeemai.com/sitemap.xml`

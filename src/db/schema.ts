@@ -1607,4 +1607,81 @@ export const voiceClinicalDictations = pgTable(
   ],
 );
 
+// 63. Online Booking Requests & Smart Daily Queue Tickets (Public Patient Booking -> Reception Confirmation)
+export const onlineBookingRequests = pgTable(
+  'online_booking_requests',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    branchId: integer('branch_id').references(() => branches.id, { onDelete: 'set null' }),
+    doctorId: integer('doctor_id')
+      .notNull()
+      .references(() => doctors.id, { onDelete: 'cascade' }),
+    specialtyId: integer('specialty_id').references(() => specialties.id, { onDelete: 'set null' }),
+    patientId: integer('patient_id').references(() => patients.id, { onDelete: 'set null' }),
+    appointmentId: integer('appointment_id').references(() => appointments.id, { onDelete: 'set null' }),
+    trackingCode: text('tracking_code').notNull().unique(), // e.g. HKM-2612-8F3A
+    queueNumber: integer('queue_number').notNull(), // 1..N per tenant+doctor+date
+    queueCode: text('queue_code').notNull(), // e.g. Q-001
+    patientFullName: text('patient_full_name').notNull(),
+    patientPhone: text('patient_phone').notNull(),
+    patientPhoneDigits: text('patient_phone_digits').notNull(),
+    patientGender: text('patient_gender').notNull().default('male'),
+    patientDateOfBirth: text('patient_date_of_birth').notNull().default('1990-01-01'),
+    serviceName: text('service_name').notNull().default('كشف طبي استشاري'),
+    estimatedFee: numeric('estimated_fee', { precision: 10, scale: 2 }).notNull().default('500'),
+    appointmentDate: text('appointment_date').notNull(), // YYYY-MM-DD
+    startTime: text('start_time').notNull(), // HH:mm
+    durationMin: integer('duration_min').notNull().default(20),
+    reason: text('reason'),
+    status: text('status').notNull().default('PENDING_RECEPTION'), // PENDING_RECEPTION, CONFIRMED, REJECTED, CANCELLED
+    receptionNotes: text('reception_notes'),
+    confirmedByUserId: integer('confirmed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    confirmedAt: timestamp('confirmed_at'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_online_bookings_tenant_status').on(t.tenantId, t.status, t.appointmentDate),
+    index('idx_online_bookings_doctor_date').on(t.tenantId, t.doctorId, t.appointmentDate),
+    index('idx_online_bookings_tracking').on(t.trackingCode),
+  ],
+);
+
+// 64. Invoice Installment Payment Schedules (Treatment & Dental Phased Payment Plans)
+export const invoiceInstallments = pgTable(
+  'invoice_installments',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    invoiceId: integer('invoice_id')
+      .notNull()
+      .references(() => invoices.id, { onDelete: 'cascade' }),
+    patientId: integer('patient_id')
+      .notNull()
+      .references(() => patients.id, { onDelete: 'cascade' }),
+    installmentNumber: integer('installment_number').notNull(), // 1..N
+    title: text('title').notNull(),
+    dueDate: text('due_date').notNull(), // YYYY-MM-DD
+    amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+    paidAmount: numeric('paid_amount', { precision: 12, scale: 2 }).notNull().default('0'),
+    status: text('status').notNull().default('UPCOMING'), // UPCOMING, PAID, PARTIAL, OVERDUE
+    paymentId: integer('payment_id').references(() => payments.id, { onDelete: 'set null' }),
+    notes: text('notes'),
+    paidAt: timestamp('paid_at'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_invoice_installments_tenant_due').on(t.tenantId, t.dueDate, t.status),
+    index('idx_invoice_installments_invoice').on(t.tenantId, t.invoiceId),
+    index('idx_invoice_installments_patient').on(t.tenantId, t.patientId),
+  ],
+);
+
+
 

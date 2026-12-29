@@ -16,7 +16,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { apiFetch } from '../lib/firebase';
-import type { AppLanguage } from '../types/hakeem';
+import type { AppLanguage, MedicalSpecialtyCode } from '../types/hakeem';
 import type { PrintableImageBlock } from './DentalSmileStudio';
 
 interface ImagingStudyListItem {
@@ -103,6 +103,7 @@ interface MedicalImagingCenterViewProps {
   canUseAi: boolean;
   initialSpecialtyFilter?: string;
   initialPatientId?: number;
+  enabledSpecialtyCodes?: MedicalSpecialtyCode[];
   dentalXrayOnly?: boolean;
   defaultSplitOriginalAnnotated?: boolean;
   onRequestPrint: (
@@ -122,6 +123,78 @@ const DENTAL_XRAY_MODALITIES = [
 ] as const;
 
 const DENTAL_XRAY_MODALITY_SET = new Set<string>(DENTAL_XRAY_MODALITIES);
+const DENTAL_ONLY_MODALITY_SET = new Set<string>([
+  'PANORAMIC_XRAY',
+  'PERIAPICAL_XRAY',
+  'BITEWING_XRAY',
+  'CBCT',
+  'DENTAL_PHOTO',
+]);
+
+function getDefaultImagingPreset(
+  enabledCodes?: MedicalSpecialtyCode[],
+  initialFilter?: string,
+  dentalXrayOnly?: boolean,
+): { modality: string; specialtyCode: string; bodyRegion: string } {
+  if (dentalXrayOnly) {
+    return {
+      modality: 'PANORAMIC_XRAY',
+      specialtyCode: 'DENTISTRY',
+      bodyRegion: 'الفكين والقوس السني الكامل',
+    };
+  }
+  const primary =
+    initialFilter && (!enabledCodes?.length || enabledCodes.includes(initialFilter as MedicalSpecialtyCode))
+      ? initialFilter
+      : enabledCodes?.[0] ?? 'DENTISTRY';
+
+  switch (primary) {
+    case 'DENTISTRY':
+      return {
+        modality: 'PANORAMIC_XRAY',
+        specialtyCode: 'DENTISTRY',
+        bodyRegion: 'الفكين والقوس السني الكامل',
+      };
+    case 'OPHTHALMOLOGY':
+      return {
+        modality: 'FUNDUS',
+        specialtyCode: 'OPHTHALMOLOGY',
+        bodyRegion: 'الشبكية وقاع العين',
+      };
+    case 'DERMATOLOGY':
+    case 'COSMETIC_MEDICINE':
+      return {
+        modality: 'DERMOSCOPY',
+        specialtyCode: primary,
+        bodyRegion: 'سطح الجلد والآفة الصبغية',
+      };
+    case 'CARDIOLOGY':
+      return {
+        modality: 'ECG',
+        specialtyCode: 'CARDIOLOGY',
+        bodyRegion: 'تخطيط كهربائية القلب 12-Lead',
+      };
+    case 'OBGYN':
+      return {
+        modality: 'ULTRASOUND',
+        specialtyCode: 'OBGYN',
+        bodyRegion: 'الحوض والموجات فوق الصوتية',
+      };
+    case 'ORTHOPEDICS':
+    case 'PHYSIOTHERAPY':
+      return {
+        modality: 'XRAY',
+        specialtyCode: primary,
+        bodyRegion: 'العظام والمفاصل',
+      };
+    default:
+      return {
+        modality: 'XRAY',
+        specialtyCode: primary,
+        bodyRegion: 'الصدر والمنطقة التشريحية',
+      };
+  }
+}
 
 const MODALITY_OPTIONS: Array<{ code: string; labelAr: string; labelEn: string }> = [
   { code: 'PANORAMIC_XRAY', labelAr: 'أشعة بانوراما الأسنان (OPG)', labelEn: 'Dental Panoramic X-Ray' },
@@ -145,12 +218,23 @@ export function MedicalImagingCenterView({
   canUseAi,
   initialSpecialtyFilter,
   initialPatientId,
+  enabledSpecialtyCodes,
   dentalXrayOnly = false,
   defaultSplitOriginalAnnotated = false,
   onRequestPrint,
   onNotify,
 }: MedicalImagingCenterViewProps) {
   const isAr = language === 'ar';
+  const isDentistryEnabled =
+    dentalXrayOnly ||
+    !enabledSpecialtyCodes ||
+    enabledSpecialtyCodes.length === 0 ||
+    enabledSpecialtyCodes.includes('DENTISTRY');
+  const defaultUploadPreset = getDefaultImagingPreset(
+    enabledSpecialtyCodes,
+    initialSpecialtyFilter,
+    dentalXrayOnly,
+  );
 
   const [studies, setStudies] = useState<ImagingStudyListItem[]>([]);
   const [patients, setPatients] = useState<PatientBasicOption[]>([]);
@@ -214,9 +298,9 @@ export function MedicalImagingCenterView({
   // Upload New Imaging Study Modal State
   const [uploadModalOpen, setUploadModalOpen] = useState<boolean>(false);
   const [upPatientId, setUpPatientId] = useState<number>(0);
-  const [upModality, setUpModality] = useState<string>('PANORAMIC_XRAY');
-  const [upSpecialtyCode, setUpSpecialtyCode] = useState<string>(initialSpecialtyFilter || 'DENTISTRY');
-  const [upBodyRegion, setUpBodyRegion] = useState<string>('الفكين والقوس السني الكامل');
+  const [upModality, setUpModality] = useState<string>(defaultUploadPreset.modality);
+  const [upSpecialtyCode, setUpSpecialtyCode] = useState<string>(defaultUploadPreset.specialtyCode);
+  const [upBodyRegion, setUpBodyRegion] = useState<string>(defaultUploadPreset.bodyRegion);
   const [upTitle, setUpTitle] = useState<string>('');
   const [upIndication, setUpIndication] = useState<string>('');
   const [upFileData, setUpFileData] = useState<{
@@ -368,13 +452,15 @@ export function MedicalImagingCenterView({
     return studies.filter((s) => s.modality === modalityFilter);
   }, [studies, modalityFilter]);
 
-  const visibleModalityOptions = useMemo(
-    () =>
-      dentalXrayOnly
-        ? MODALITY_OPTIONS.filter((m) => DENTAL_XRAY_MODALITY_SET.has(m.code))
-        : MODALITY_OPTIONS,
-    [dentalXrayOnly],
-  );
+  const visibleModalityOptions = useMemo(() => {
+    if (dentalXrayOnly) {
+      return MODALITY_OPTIONS.filter((m) => DENTAL_XRAY_MODALITY_SET.has(m.code));
+    }
+    if (!isDentistryEnabled) {
+      return MODALITY_OPTIONS.filter((m) => !DENTAL_ONLY_MODALITY_SET.has(m.code));
+    }
+    return MODALITY_OPTIONS;
+  }, [dentalXrayOnly, isDentistryEnabled]);
 
   const primaryImage = studyDetail?.images?.[0] ?? null;
   const samePatientComparableStudies = useMemo(
@@ -1532,7 +1618,7 @@ export function MedicalImagingCenterView({
                     onChange={(e) => setUpModality(e.target.value)}
                     className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                   >
-                    {MODALITY_OPTIONS.map((m) => (
+                    {visibleModalityOptions.map((m) => (
                       <option key={m.code} value={m.code}>
                         {isAr ? m.labelAr : m.labelEn}
                       </option>

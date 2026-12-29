@@ -53,6 +53,8 @@ interface MultiSpecialtyWorkspaceViewProps {
   canReadEmr: boolean;
   canWriteEmr: boolean;
   canWriteSettings: boolean;
+  enabledSpecialtyCodes?: MedicalSpecialtyCode[];
+  onSpecialtiesUpdated?: (codes: MedicalSpecialtyCode[]) => void;
   onOpenAiCenter?: (
     tab: AiMedicalCenterTab,
     specialtyCode: MedicalSpecialtyCode,
@@ -287,6 +289,8 @@ export function MultiSpecialtyWorkspaceView({
   canReadEmr,
   canWriteEmr,
   canWriteSettings,
+  enabledSpecialtyCodes,
+  onSpecialtiesUpdated,
   onOpenAiCenter,
   onNavigateSection,
   onRequestPrint,
@@ -296,9 +300,13 @@ export function MultiSpecialtyWorkspaceView({
 
   const [catalog, setCatalog] = useState<SpecialtyCatalogItem[]>([]);
   const [aiModels, setAiModels] = useState<AiGovernanceModelRow[]>([]);
-  const [selectedCode, setSelectedCode] = useState<MedicalSpecialtyCode>('DENTISTRY');
+  const [selectedCode, setSelectedCode] = useState<MedicalSpecialtyCode>(
+    enabledSpecialtyCodes?.[0] ?? 'DENTISTRY',
+  );
   const [subTab, setSubTab] = useState<WorkspaceSubTab>('overview');
-  const [showCoreHub, setShowCoreHub] = useState<boolean>(true);
+  const [showCoreHub, setShowCoreHub] = useState<boolean>(
+    enabledSpecialtyCodes ? enabledSpecialtyCodes.length > 1 : false,
+  );
 
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -374,6 +382,10 @@ export function MultiSpecialtyWorkspaceView({
       }
 
       const enabledList = catRes.specialties.filter((s) => s.clinicActivation.isEnabled);
+      const nextEnabledCodes = enabledList.map((s) => s.code);
+      onSpecialtiesUpdated?.(nextEnabledCodes);
+      setShowCoreHub(enabledList.length > 1);
+
       const targetCode = preserveCode ?? selectedCode;
       const targetStillEnabled = enabledList.some((s) => s.code === targetCode);
 
@@ -983,33 +995,45 @@ export function MultiSpecialtyWorkspaceView({
 
   return (
     <div className="space-y-6">
-      {/* Workspace Header */}
+      {/* Workspace Header: Dedicated Single-Specialty Clinic vs Multi-Specialty Polyclinic */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <h1 className="text-2xl font-bold text-[#173D5A] dark:text-white">
-            {isAr
+            {enabledSpecialties.length === 1 && activeSpecialtyMeta
+              ? isAr
+                ? `عيادة ${activeSpecialtyMeta.nameAr} — المساحة السريرية التخصصية`
+                : `${activeSpecialtyMeta.nameEn} — Dedicated Clinical Workspace`
+              : isAr
               ? 'منظومة التخصصات الطبية المتعددة — HAKEEM 2.0'
               : 'Multi-Specialty Clinical Workspace — HAKEEM 2.0'}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {isAr
+            {enabledSpecialties.length === 1 && activeSpecialtyMeta
+              ? isAr
+                ? `مساحة عمل معزولة ومخصصة بالكامل لنماذج الفحص والقوالب السريرية وتقارير تخصص ${activeSpecialtyMeta.nameAr}`
+                : `Isolated clinical workspace tailored exclusively to ${activeSpecialtyMeta.nameEn} examinations, templates, and reports`
+              : isAr
               ? `${enabledSpecialties.length} تخصصات مفعلة حالياً من أصل ${catalog.length} تخصصاً طبياً قياسياً · نماذج فحص وقوالب وتقارير مستقلة لكل تخصص`
               : `${enabledSpecialties.length} of ${catalog.length} standardized medical specialties active in this center`}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setShowCoreHub((v) => !v)}
-            aria-expanded={showCoreHub}
-            className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#173D5A] dark:text-[#4DB7BD] hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            {showCoreHub ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            <span>
-              {isAr ? 'معمارية HAKEEM CORE (12 تخصصاً)' : 'HAKEEM CORE Architecture (12)'}
-            </span>
-          </button>
+          {enabledSpecialties.length > 1 && (
+            <button
+              type="button"
+              onClick={() => setShowCoreHub((v) => !v)}
+              aria-expanded={showCoreHub}
+              className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#173D5A] dark:text-[#4DB7BD] hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              {showCoreHub ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              <span>
+                {isAr
+                  ? `تخصصات المركز المفعلة (${enabledSpecialties.length})`
+                  : `Center Specialties (${enabledSpecialties.length})`}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1028,15 +1052,21 @@ export function MultiSpecialtyWorkspaceView({
             >
               <Settings2 className="w-3.5 h-3.5 text-[#4DB7BD]" />
               <span>
-                {isAr ? 'إدارة وتفعيل تخصصات العيادة (12)' : 'Manage Clinic Specialties (12)'}
+                {enabledSpecialties.length === 1
+                  ? isAr
+                    ? 'إعدادات التخصص أو التوسع لمركز متعدد'
+                    : 'Specialty Settings & Expansion'
+                  : isAr
+                  ? `إدارة تخصصات المركز (${enabledSpecialties.length}/12)`
+                  : `Manage Center Specialties (${enabledSpecialties.length}/12)`}
               </span>
             </button>
           )}
         </div>
       </div>
 
-      {/* HAKEEM AI PLATFORM (Multi-Specialty) -> HAKEEM CORE + 12 Modular Specialty AI Units + Shared Core Engines */}
-      {showCoreHub && (
+      {/* HAKEEM AI PLATFORM (Multi-Specialty Center Hub) — Shown ONLY for Multi-Specialty Centers, scoped to enabled specialties */}
+      {showCoreHub && enabledSpecialties.length > 1 && (
         <section
           data-testid="hakeem-core-platform-hub"
           className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-5"
@@ -1067,9 +1097,9 @@ export function MultiSpecialtyWorkspaceView({
             </div>
           </div>
 
-          {/* 12 Specialty AI Modular Cards Grid (2 cols on mobile -> 3/4 cols on desktop) */}
+          {/* Activated Specialty AI Modular Cards Grid (strictly scoped to enabled clinic specialties) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
-            {catalog.map((spec) => {
+            {enabledSpecialties.map((spec) => {
               const meta = SPECIALTY_AI_PRESENTATION[spec.code] ?? {
                 shortAr: spec.nameAr,
                 aiLabelEn: `${spec.code} AI`,
@@ -1269,32 +1299,34 @@ export function MultiSpecialtyWorkspaceView({
         </section>
       )}
 
-      {/* Activated Specialties Switcher Bar */}
-      <div
-        role="tablist"
-        aria-label={isAr ? 'التخصصات الطبية المفعلة' : 'Active Medical Specialties'}
-        className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar border-b border-slate-200 dark:border-slate-800"
-      >
-        {enabledSpecialties.map((spec) => {
-          const active = spec.code === selectedCode;
-          return (
-            <button
-              key={spec.code}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setSelectedCode(spec.code)}
-              className={`px-3.5 py-2.5 text-xs font-semibold rounded-t-lg border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                active
-                  ? 'border-[#173D5A] dark:border-[#4DB7BD] text-[#173D5A] dark:text-[#4DB7BD] bg-white dark:bg-slate-900'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              {isAr ? spec.nameAr : spec.nameEn}
-            </button>
-          );
-        })}
-      </div>
+      {/* Activated Specialties Switcher Bar (shown only when clinic has 2+ active specialties) */}
+      {enabledSpecialties.length > 1 && (
+        <div
+          role="tablist"
+          aria-label={isAr ? 'التخصصات الطبية المفعلة' : 'Active Medical Specialties'}
+          className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar border-b border-slate-200 dark:border-slate-800"
+        >
+          {enabledSpecialties.map((spec) => {
+            const active = spec.code === selectedCode;
+            return (
+              <button
+                key={spec.code}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSelectedCode(spec.code)}
+                className={`px-3.5 py-2.5 text-xs font-semibold rounded-t-lg border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'border-[#173D5A] dark:border-[#4DB7BD] text-[#173D5A] dark:text-[#4DB7BD] bg-white dark:bg-slate-900'
+                    : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {isAr ? spec.nameAr : spec.nameEn}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Active Specialty Context Banner & Segmented Sub-Navigation */}
       {activeSpecialtyMeta && (

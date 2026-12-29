@@ -11,6 +11,7 @@ import {
   expenses,
   inventory,
   inventoryMovements,
+  invoiceInstallments,
   invoiceItems,
   invoices,
   laboratoryOrders,
@@ -19,6 +20,7 @@ import {
   medicalVisits,
   medications,
   notifications,
+  onlineBookingRequests,
   patientAllergies,
   patientContacts,
   patients,
@@ -166,6 +168,7 @@ async function runSeed(): Promise<void> {
 
   if (existingDemo.length > 0) {
     await ensureMultiSpecialtyCatalogSeed();
+    await ensureDemoBookingAndInstallmentsSeed(existingDemo[0].id);
     return;
   }
 
@@ -954,4 +957,122 @@ async function runSeed(): Promise<void> {
   ]);
 
   await ensureMultiSpecialtyCatalogSeed();
+  await ensureDemoBookingAndInstallmentsSeed(demoTenant.id);
 }
+
+async function ensureDemoBookingAndInstallmentsSeed(demoTenantId: number): Promise<void> {
+  const existingRequests = await db
+    .select({ id: onlineBookingRequests.id })
+    .from(onlineBookingRequests)
+    .where(eq(onlineBookingRequests.tenantId, demoTenantId))
+    .limit(1);
+
+  if (existingRequests.length === 0) {
+    const demoDoctors = await db
+      .select()
+      .from(doctors)
+      .where(eq(doctors.tenantId, demoTenantId))
+      .limit(2);
+    const demoBranches = await db
+      .select()
+      .from(branches)
+      .where(eq(branches.tenantId, demoTenantId))
+      .limit(1);
+
+    if (demoDoctors.length > 0) {
+      const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+      await db.insert(onlineBookingRequests).values([
+        {
+          tenantId: demoTenantId,
+          branchId: demoBranches[0]?.id ?? null,
+          doctorId: demoDoctors[0].id,
+          specialtyId: demoDoctors[0].specialtyId,
+          trackingCode: 'HKM-DEMO-Q001',
+          queueNumber: 1,
+          queueCode: 'Q-001',
+          patientFullName: 'عمر عبد العزيز الجمل [DEMO - حجز أونلاين]',
+          patientPhone: '01095550101',
+          patientPhoneDigits: '01095550101',
+          patientGender: 'male',
+          patientDateOfBirth: '1988-07-15',
+          serviceName: 'كشف استشاري قلب + رسم قلب ECG',
+          estimatedFee: demoDoctors[0].consultationFee,
+          appointmentDate: tomorrow,
+          startTime: '10:30',
+          durationMin: 30,
+          reason: 'حجز إلكتروني عبر رابط العيادة العام — متابعة خفقان القلب',
+          status: 'PENDING_RECEPTION',
+        },
+        {
+          tenantId: demoTenantId,
+          branchId: demoBranches[0]?.id ?? null,
+          doctorId: (demoDoctors[1] ?? demoDoctors[0]).id,
+          specialtyId: (demoDoctors[1] ?? demoDoctors[0]).specialtyId,
+          trackingCode: 'HKM-DEMO-Q002',
+          queueNumber: 2,
+          queueCode: 'Q-002',
+          patientFullName: 'نورهان شريف القاضي [DEMO - حجز أونلاين]',
+          patientPhone: '01095550202',
+          patientPhoneDigits: '01095550202',
+          patientGender: 'female',
+          patientDateOfBirth: '1995-03-22',
+          serviceName: 'كشف باطنة وغدد صماء',
+          estimatedFee: (demoDoctors[1] ?? demoDoctors[0]).consultationFee,
+          appointmentDate: tomorrow,
+          startTime: '11:00',
+          durationMin: 20,
+          reason: 'استشارة أولى عبر بوابة الحجز الذكي',
+          status: 'PENDING_RECEPTION',
+        },
+      ]);
+    }
+  }
+
+  const existingInstallments = await db
+    .select({ id: invoiceInstallments.id })
+    .from(invoiceInstallments)
+    .where(eq(invoiceInstallments.tenantId, demoTenantId))
+    .limit(1);
+
+  if (existingInstallments.length === 0) {
+    const demoInvoices = await db
+      .select()
+      .from(invoices)
+      .where(eq(invoices.tenantId, demoTenantId));
+    const partialInvoice = demoInvoices.find(
+      (inv) => Number(inv.remainingAmount) > 0 && inv.status !== 'CANCELLED',
+    );
+    if (partialInvoice) {
+      const rem = Number(partialInvoice.remainingAmount);
+      const firstHalf = Number((Math.floor((rem * 100) / 2) / 100).toFixed(2));
+      const secondHalf = Number((rem - firstHalf).toFixed(2));
+      const due1 = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+      const due2 = new Date(Date.now() + 44 * 86400000).toISOString().slice(0, 10);
+      await db.insert(invoiceInstallments).values([
+        {
+          tenantId: demoTenantId,
+          invoiceId: partialInvoice.id,
+          patientId: partialInvoice.patientId,
+          installmentNumber: 1,
+          title: 'خطة سداد علاجية — القسط 1 من 2',
+          dueDate: due1,
+          amount: String(firstHalf),
+          paidAmount: '0',
+          status: 'UPCOMING',
+        },
+        {
+          tenantId: demoTenantId,
+          invoiceId: partialInvoice.id,
+          patientId: partialInvoice.patientId,
+          installmentNumber: 2,
+          title: 'خطة سداد علاجية — القسط 2 من 2',
+          dueDate: due2,
+          amount: String(secondHalf),
+          paidAmount: '0',
+          status: 'UPCOMING',
+        },
+      ]);
+    }
+  }
+}
+

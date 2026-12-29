@@ -1,11 +1,30 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, Clock, Plus, RefreshCw, X } from 'lucide-react';
+import {
+  Calendar,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  ExternalLink,
+  Link2,
+  MessageCircle,
+  Plus,
+  RefreshCw,
+  Ticket,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { apiFetch } from '../lib/firebase';
 import { formatMoney } from '../utils/exportHelpers';
+import { buildQueueConfirmationWhatsAppMessage } from '../utils/bookingAndInstallmentsLogic';
+import { WhatsAppShareModal, type WhatsAppSharePayload } from './WhatsAppShareModal';
 
 interface AppointmentsViewProps {
   currency: string;
   canWrite: boolean;
+  clinicSlug?: string;
+  clinicName?: string;
+  onOpenPublicPortal?: (slug: string) => void;
   onNotify: (msg: string, type?: 'success' | 'error') => void;
 }
 
@@ -17,10 +36,30 @@ const STATUS_LABELS: Record<string, string> = {
   COMPLETED: 'مكتمل',
   CANCELLED: 'ملغى',
   NO_SHOW: 'لم يحضر',
+  WAITLIST: 'قائمة انتظار',
 };
 
-export function AppointmentsView({ currency, canWrite, onNotify }: AppointmentsViewProps) {
+const ONLINE_REQ_STATUS_LABELS: Record<string, string> = {
+  PENDING_RECEPTION: 'بانتظار تأكيد الاستقبال',
+  CONFIRMED: 'تم التأكيد وتثبيت الموعد',
+  REJECTED: 'معتذر عنه',
+  CANCELLED: 'ملغى',
+};
+
+export function AppointmentsView({
+  currency,
+  canWrite,
+  clinicSlug,
+  clinicName,
+  onOpenPublicPortal,
+  onNotify,
+}: AppointmentsViewProps) {
   const [appointments, setAppointments] = useState<any[]>([]);
+  const [onlineRequests, setOnlineRequests] = useState<any[]>([]);
+  const [resolvedSlug, setResolvedSlug] = useState<string>(clinicSlug || '');
+  const [resolvedClinicName, setResolvedClinicName] = useState<string>(
+    clinicName || 'مركز حكيم الطبي',
+  );
   const [patients, setPatients] = useState<any[]>([]);
   const [doctors, setDoctors] = useState<any[]>([]);
   const [services, setServices] = useState<any[]>([]);
@@ -31,6 +70,10 @@ export function AppointmentsView({ currency, canWrite, onNotify }: AppointmentsV
   const [doctorFilter, setDoctorFilter] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [loading, setLoading] = useState(true);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const [waPayload, setWaPayload] = useState<WhatsAppSharePayload | null>(null);
+  const [processingReqId, setProcessingReqId] = useState<number | null>(null);
 
   const [showModal, setShowModal] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
@@ -55,8 +98,17 @@ export function AppointmentsView({ currency, canWrite, onNotify }: AppointmentsV
       if (doctorFilter) queryParams.set('doctorId', doctorFilter);
       if (statusFilter) queryParams.set('status', statusFilter);
 
-      const [apptRes, patRes, dirRes] = await Promise.all([
+      const [apptRes, onlineRes, patRes, dirRes] = await Promise.all([
         apiFetch<{ appointments: any[] }>(`/api/appointments?${queryParams.toString()}`),
+        apiFetch<{
+          clinicSlug: string;
+          clinicNameAr: string;
+          requests: any[];
+        }>('/api/appointments/online-requests').catch(() => ({
+          clinicSlug: clinicSlug || '',
+          clinicNameAr: clinicName || 'مركز حكيم الطبي',
+          requests: [],
+        })),
         apiFetch<{ patients: any[] }>('/api/patients?pageSize=50'),
         apiFetch<{ doctors: any[]; services: any[]; branches: any[] }>('/api/directory'),
       ]);
@@ -69,6 +121,9 @@ export function AppointmentsView({ currency, canWrite, onNotify }: AppointmentsV
       }
 
       setAppointments(list);
+      setOnlineRequests(onlineRes.requests ?? []);
+      if (onlineRes.clinicSlug) setResolvedSlug(onlineRes.clinicSlug);
+      if (onlineRes.clinicNameAr) setResolvedClinicName(onlineRes.clinicNameAr);
       setPatients(patRes.patients);
       setDoctors(dirRes.doctors);
       setServices(dirRes.services);
@@ -81,8 +136,113 @@ export function AppointmentsView({ currency, canWrite, onNotify }: AppointmentsV
   };
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, [viewMode, selectedDate, doctorFilter, statusFilter]);
+
+  const publicBookingUrl = resolvedSlug
+    ? `${
+        typeof window !== 'undefined' ? window.location.origin : 'https://drhakeemai.com'
+      }/?book=${encodeURIComponent(resolvedSlug)}`
+    : '';
+
+  const canonicalDisplayUrl = resolvedSlug
+    ? `https://drhakeemai.com/?book=${encodeURIComponent(resolvedSlug)}`
+    : '';
+
+  const handleCopyPublicLink = async () => {
+    if (!publicBookingUrl) return;
+    try {
+      await navigator.clipboard.writeText(publicBookingUrl);
+      setCopiedLink(true);
+      onNotify('تم نسخ رابط الحجز العام للعيادة بنجاح.');
+      window.setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      onNotify('تعذر نسخ الرابط تلقائياً.', 'error');
+    }
+  };
+
+  const openWhatsAppForBooking = (params: {
+    patientName: string;
+    patientPhone: string;
+    doctorName: string;
+    appointmentDate: string;
+    startTime: string;
+    queueCode?: string | null;
+    trackingCode?: string | null;
+  }) => {
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'https://drhakeemai.com';
+    const trackingUrl =
+      resolvedSlug && params.trackingCode
+        ? `${origin}/?book=${encodeURIComponent(resolvedSlug)}&track=${encodeURIComponent(
+            params.trackingCode,
+          )}`
+        : null;
+
+    const msg = buildQueueConfirmationWhatsAppMessage({
+      clinicName: resolvedClinicName,
+      patientName: params.patientName,
+      doctorName: params.doctorName,
+      appointmentDate: params.appointmentDate,
+      startTime: params.startTime,
+      queueCode: params.queueCode,
+      trackingCode: params.trackingCode,
+      trackingUrl,
+    });
+
+    setWaPayload({
+      title: `إرسال تأكيد الموعد والدور عبر واتساب`,
+      recipientName: params.patientName,
+      phone: params.patientPhone,
+      message: msg,
+      currency,
+    });
+  };
+
+  const handleConfirmOnlineRequest = async (reqRow: any) => {
+    setProcessingReqId(reqRow.id);
+    try {
+      await apiFetch(`/api/appointments/online-requests/${reqRow.id}/confirm`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      onNotify(
+        `تم تأكيد الحجز الإلكتروني (${reqRow.queueCode}) وإدراجه في جدول المواعيد الرسمي.`,
+      );
+      await loadData();
+      openWhatsAppForBooking({
+        patientName: reqRow.patientFullName,
+        patientPhone: reqRow.patientPhone,
+        doctorName: reqRow.doctorName,
+        appointmentDate: reqRow.appointmentDate,
+        startTime: reqRow.startTime,
+        queueCode: reqRow.queueCode,
+        trackingCode: reqRow.trackingCode,
+      });
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذر تأكيد الحجز الإلكتروني.', 'error');
+    } finally {
+      setProcessingReqId(null);
+    }
+  };
+
+  const handleRejectOnlineRequest = async (reqRow: any) => {
+    setProcessingReqId(reqRow.id);
+    try {
+      await apiFetch(`/api/appointments/online-requests/${reqRow.id}/reject`, {
+        method: 'POST',
+        body: JSON.stringify({
+          receptionNotes: 'يرجى التواصل مع الاستقبال لاختيار موعد بديل متاح.',
+        }),
+      });
+      onNotify(`تم الاعتذار عن طلب الحجز (${reqRow.trackingCode}).`);
+      await loadData();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذر رفض الطلب.', 'error');
+    } finally {
+      setProcessingReqId(null);
+    }
+  };
 
   const handleBookAppointment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -103,9 +263,11 @@ export function AppointmentsView({ currency, canWrite, onNotify }: AppointmentsV
           isWaitlist: form.isWaitlist,
         }),
       });
-      onNotify(form.isWaitlist ? 'تمت الإضافة إلى قائمة الانتظار.' : 'تم تأكيد حجز الموعد بنجاح.');
+      onNotify(
+        form.isWaitlist ? 'تمت الإضافة إلى قائمة الانتظار.' : 'تم تأكيد حجز الموعد بنجاح.',
+      );
       setShowModal(false);
-      loadData();
+      void loadData();
     } catch (err) {
       setModalError(err instanceof Error ? err.message : 'تعذر حجز الموعد.');
     }
@@ -118,26 +280,32 @@ export function AppointmentsView({ currency, canWrite, onNotify }: AppointmentsV
         body: JSON.stringify({ status: nextStatus }),
       });
       onNotify(`تم تحديث حالة الموعد إلى: ${STATUS_LABELS[nextStatus] ?? nextStatus}`);
-      loadData();
+      void loadData();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'تعذر تحديث الحالة.', 'error');
     }
   };
 
+  const pendingOnlineCount = onlineRequests.filter(
+    (r) => r.status === 'PENDING_RECEPTION',
+  ).length;
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-[#173D5A] dark:text-white">جدولة وإدارة المواعيد الطبية</h1>
+          <h1 className="text-2xl font-bold text-[#173D5A] dark:text-white">
+            جدولة المواعيد وبوابة الحجز الذكي
+          </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            نظام ذكي لمنع الحجز المزدوج والتحقق من ساعات عمل وإجازات الأطباء
+            منع الحجز المزدوج، رابط حجز أونلاين عام للمرضى برقم دور ذكي، وتأكيد الاستقبال عبر واتساب
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={loadData}
+            onClick={() => void loadData()}
             className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
             aria-label="تحديث المواعيد"
           >
@@ -153,7 +321,9 @@ export function AppointmentsView({ currency, canWrite, onNotify }: AppointmentsV
                   doctorId: doctors[0]?.id ?? 0,
                   branchId: branches[0]?.id ?? 0,
                   serviceName: services[0]?.nameAr ?? 'كشف طبي',
-                  servicePrice: Number(services[0]?.price ?? doctors[0]?.consultationFee ?? 500),
+                  servicePrice: Number(
+                    services[0]?.price ?? doctors[0]?.consultationFee ?? 500,
+                  ),
                   appointmentDate: selectedDate,
                   startTime: '14:30',
                   durationMin: Number(services[0]?.durationMin ?? 20),
@@ -170,6 +340,179 @@ export function AppointmentsView({ currency, canWrite, onNotify }: AppointmentsV
           )}
         </div>
       </div>
+
+      {/* Public Clinic Online Booking Link Card */}
+      {resolvedSlug && (
+        <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#173D5A]/10 dark:bg-[#4DB7BD]/15 text-[#173D5A] dark:text-[#8CE6EC] flex items-center justify-center shrink-0">
+              <Link2 className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="font-bold text-slate-900 dark:text-white">
+                رابط الحجز العام لمرضى العيادة (برقم دور ذكي وتأكيد الاستقبال)
+              </div>
+              <div className="font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                <span className="bidi-ltr">{canonicalDisplayUrl}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleCopyPublicLink()}
+              className="min-h-9 px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+            >
+              {copiedLink ? (
+                <Check className="w-3.5 h-3.5 text-[#22A06B]" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>{copiedLink ? 'تم نسخ الرابط' : 'نسخ رابط الحجز'}</span>
+            </button>
+            {onOpenPublicPortal ? (
+              <button
+                type="button"
+                onClick={() => onOpenPublicPortal(resolvedSlug)}
+                className="min-h-9 px-3.5 py-1.5 rounded-lg bg-[#173D5A] hover:bg-[#102B40] text-white font-semibold inline-flex items-center gap-1.5"
+              >
+                <Ticket className="w-3.5 h-3.5 text-[#8CE6EC]" />
+                <span>معاينة بوابة حجز المرضى</span>
+              </button>
+            ) : (
+              <a
+                href={publicBookingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-9 px-3.5 py-1.5 rounded-lg bg-[#173D5A] hover:bg-[#102B40] text-white font-semibold inline-flex items-center gap-1.5"
+              >
+                <Ticket className="w-3.5 h-3.5 text-[#8CE6EC]" />
+                <span>فتح بوابة الحجز</span>
+                <ExternalLink className="w-3 h-3 opacity-80" />
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Online Patient Booking Requests & Smart Queue Confirmation Panel */}
+      {onlineRequests.length > 0 && (
+        <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Ticket className="w-4 h-4 text-[#173D5A] dark:text-[#8CE6EC]" />
+              <h2 className="text-sm font-bold text-[#173D5A] dark:text-white">
+                طلبات الحجز الأونلاين وأرقام الدور الذكي
+              </h2>
+              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                · {pendingOnlineCount} طلب بانتظار تأكيد الاستقبال
+              </span>
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+            {onlineRequests.slice(0, 8).map((reqRow) => (
+              <div
+                key={reqRow.id}
+                className="p-4 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="px-3 py-2 rounded-xl bg-[#173D5A] text-white text-center shrink-0 min-w-[68px]">
+                    <div className="text-[10px] text-slate-300">الدور</div>
+                    <div className="font-mono tabular-nums font-bold text-sm text-[#8CE6EC]">
+                      {reqRow.queueCode}
+                    </div>
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-sm text-slate-900 dark:text-white">
+                        {reqRow.patientFullName}
+                      </span>
+                      <span aria-hidden="true" className="text-slate-400">
+                        ·
+                      </span>
+                      <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300 bidi-ltr">
+                        {reqRow.patientPhone}
+                      </span>
+                      <span aria-hidden="true" className="text-slate-400">
+                        ·
+                      </span>
+                      <span className="font-mono text-slate-500 bidi-ltr">
+                        {reqRow.trackingCode}
+                      </span>
+                    </div>
+                    <div className="text-slate-600 dark:text-slate-300">
+                      {reqRow.doctorName} · {reqRow.serviceName} ·{' '}
+                      <span className="font-mono tabular-nums bidi-ltr">
+                        {reqRow.appointmentDate}
+                      </span>{' '}
+                      الساعة{' '}
+                      <span className="font-mono tabular-nums bidi-ltr">
+                        {reqRow.startTime}
+                      </span>
+                    </div>
+                    <div
+                      className={`font-semibold ${
+                        reqRow.status === 'CONFIRMED'
+                          ? 'text-[#22A06B]'
+                          : reqRow.status === 'REJECTED'
+                          ? 'text-[#DC5252]'
+                          : 'text-[#E6A23C]'
+                      }`}
+                    >
+                      {ONLINE_REQ_STATUS_LABELS[reqRow.status] ?? reqRow.status}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {canWrite && reqRow.status === 'PENDING_RECEPTION' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={processingReqId === reqRow.id}
+                        onClick={() => void handleConfirmOnlineRequest(reqRow)}
+                        className="min-h-9 px-3.5 py-1.5 rounded-lg bg-[#22A06B] hover:bg-[#1B8457] text-white font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>تأكيد الحجز وتثبيت الموعد</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={processingReqId === reqRow.id}
+                        onClick={() => void handleRejectOnlineRequest(reqRow)}
+                        className="min-h-9 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[#DC5252] hover:bg-red-50 dark:hover:bg-red-950/30 font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span>اعتذار</span>
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openWhatsAppForBooking({
+                        patientName: reqRow.patientFullName,
+                        patientPhone: reqRow.patientPhone,
+                        doctorName: reqRow.doctorName,
+                        appointmentDate: reqRow.appointmentDate,
+                        startTime: reqRow.startTime,
+                        queueCode: reqRow.queueCode,
+                        trackingCode: reqRow.trackingCode,
+                      })
+                    }
+                    className="min-h-9 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[#22A06B] hover:bg-emerald-50 dark:hover:bg-emerald-950/30 font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>واتساب</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Calendar View Mode & Filters */}
       <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -320,13 +663,13 @@ export function AppointmentsView({ currency, canWrite, onNotify }: AppointmentsV
                     </span>
                   </div>
 
-                  {canWrite && (
-                    <div className="pt-1">
+                  <div className="pt-1 flex items-center gap-2">
+                    {canWrite && (
                       <select
                         aria-label={`تغيير حالة موعد ${appt.patientName}`}
                         value={appt.status}
-                        onChange={(e) => handleStatusChange(appt.id, e.target.value)}
-                        className="w-full min-h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs"
+                        onChange={(e) => void handleStatusChange(appt.id, e.target.value)}
+                        className="flex-1 min-h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs"
                       >
                         {Object.entries(STATUS_LABELS).map(([code, label]) => (
                           <option key={code} value={code}>
@@ -334,8 +677,24 @@ export function AppointmentsView({ currency, canWrite, onNotify }: AppointmentsV
                           </option>
                         ))}
                       </select>
-                    </div>
-                  )}
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openWhatsAppForBooking({
+                          patientName: appt.patientName,
+                          patientPhone: appt.patientPhone || '',
+                          doctorName: appt.doctorName,
+                          appointmentDate: appt.appointmentDate,
+                          startTime: appt.startTime,
+                        })
+                      }
+                      className="min-h-10 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-[#22A06B] font-semibold inline-flex items-center gap-1"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>واتساب</span>
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -350,7 +709,7 @@ export function AppointmentsView({ currency, canWrite, onNotify }: AppointmentsV
                     <th className="py-3 px-4 text-start">الطبيب والفرع</th>
                     <th className="py-3 px-4 text-start">الخدمة والقيمة</th>
                     <th className="py-3 px-4 text-start">الحالة</th>
-                    {canWrite && <th className="py-3 px-4 text-end">تحديث الحالة</th>}
+                    <th className="py-3 px-4 text-end">إجراءات وتواصل</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -367,16 +726,21 @@ export function AppointmentsView({ currency, canWrite, onNotify }: AppointmentsV
                         </div>
                       </td>
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-slate-900 dark:text-white">{appt.patientName}</div>
+                        <div className="font-semibold text-slate-900 dark:text-white">
+                          {appt.patientName}
+                        </div>
                         <div className="font-mono text-slate-500">
                           <span className="bidi-ltr">{appt.patientMrn}</span> ·{' '}
                           <span className="bidi-ltr">{appt.patientPhone}</span>
                         </div>
                       </td>
                       <td className="py-3 px-4">
-                        <div className="font-medium text-slate-800 dark:text-slate-200">{appt.doctorName}</div>
+                        <div className="font-medium text-slate-800 dark:text-slate-200">
+                          {appt.doctorName}
+                        </div>
                         <div className="text-slate-500">
-                          {appt.specialtyName || 'عام'} {appt.branchName ? `· ${appt.branchName}` : ''}
+                          {appt.specialtyName || 'عام'}{' '}
+                          {appt.branchName ? `· ${appt.branchName}` : ''}
                         </div>
                       </td>
                       <td className="py-3 px-4">
@@ -401,22 +765,41 @@ export function AppointmentsView({ currency, canWrite, onNotify }: AppointmentsV
                           {STATUS_LABELS[appt.status] ?? appt.status}
                         </span>
                       </td>
-                      {canWrite && (
-                        <td className="py-3 px-4 text-end">
-                          <select
-                            aria-label={`تغيير حالة موعد ${appt.patientName}`}
-                            value={appt.status}
-                            onChange={(e) => handleStatusChange(appt.id, e.target.value)}
-                            className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1 text-xs"
+                      <td className="py-3 px-4 text-end">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            aria-label={`إرسال تذكير واتساب للمريض ${appt.patientName}`}
+                            onClick={() =>
+                              openWhatsAppForBooking({
+                                patientName: appt.patientName,
+                                patientPhone: appt.patientPhone || '',
+                                doctorName: appt.doctorName,
+                                appointmentDate: appt.appointmentDate,
+                                startTime: appt.startTime,
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[#22A06B] hover:bg-emerald-50 dark:hover:bg-emerald-950/30 font-semibold inline-flex items-center gap-1"
                           >
-                            {Object.entries(STATUS_LABELS).map(([code, label]) => (
-                              <option key={code} value={code}>
-                                {label}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                      )}
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>واتساب</span>
+                          </button>
+                          {canWrite && (
+                            <select
+                              aria-label={`تغيير حالة موعد ${appt.patientName}`}
+                              value={appt.status}
+                              onChange={(e) => void handleStatusChange(appt.id, e.target.value)}
+                              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1 text-xs"
+                            >
+                              {Object.entries(STATUS_LABELS).map(([code, label]) => (
+                                <option key={code} value={code}>
+                                  {label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -436,7 +819,9 @@ export function AppointmentsView({ currency, canWrite, onNotify }: AppointmentsV
         >
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <h2 className="text-lg font-bold text-[#173D5A] dark:text-white">حجز موعد طبي جديد</h2>
+              <h2 className="text-lg font-bold text-[#173D5A] dark:text-white">
+                حجز موعد طبي جديد
+              </h2>
               <button
                 type="button"
                 aria-label="إغلاق نافذة حجز الموعد"
@@ -630,6 +1015,9 @@ export function AppointmentsView({ currency, canWrite, onNotify }: AppointmentsV
           </div>
         </div>
       )}
+
+      {/* WhatsApp Share Modal */}
+      <WhatsAppShareModal payload={waPayload} onClose={() => setWaPayload(null)} />
     </div>
   );
 }

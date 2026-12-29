@@ -37,7 +37,11 @@ import {
 } from '../utils/tenantGuard.ts';
 import { hasPermission } from '../utils/clinicalLogic.ts';
 import { recordAuditLog } from '../services/auditService.ts';
-import { ensureClinicSpecialtiesInitialized } from '../db/seedSpecialties.ts';
+import {
+  ensureClinicSpecialtiesInitialized,
+  getTenantEnabledSpecialtyCodes,
+  isTenantSpecialtyEnabled,
+} from '../db/seedSpecialties.ts';
 import {
   buildSpecialtyStructuredReportLines,
   getSpecialtyDescriptor,
@@ -288,7 +292,8 @@ specialtyRouter.put(
         ipAddress: req.ip ?? null,
       });
 
-      res.json({ ok: true, activeCount: totalEnabledAfter });
+      const enabledSpecialtyCodes = await getTenantEnabledSpecialtyCodes(tenantId);
+      res.json({ ok: true, activeCount: totalEnabledAfter, enabledSpecialtyCodes });
     } catch (error) {
       console.error('PUT /api/specialties/clinic-activation error:', error);
       res.status(500).json({ error: 'تعذر تحديث إعدادات تخصصات العيادة.' });
@@ -494,6 +499,14 @@ specialtyRouter.get(
         return;
       }
 
+      if (!(await isTenantSpecialtyEnabled(tenantId, spec.code))) {
+        res.status(403).json({
+          error: 'هذا التخصص غير مفعل في حساب عيادتك الحالي. يرجى تفعيله من إعدادات تخصصات العيادة أولاً.',
+          code: 'SPECIALTY_NOT_ENABLED',
+        });
+        return;
+      }
+
       const templates = await db
         .select()
         .from(specialtyTemplates)
@@ -538,6 +551,14 @@ specialtyRouter.post(
       const spec = await resolveSpecialtyByCode(req.params.code);
       if (!spec) {
         res.status(404).json({ error: 'التخصص الطبي غير موجود.' });
+        return;
+      }
+
+      if (!(await isTenantSpecialtyEnabled(tenantId, spec.code))) {
+        res.status(403).json({
+          error: 'هذا التخصص غير مفعل في حساب عيادتك الحالي. لا يمكن إنشاء قوالب لتخصص غير مفعل.',
+          code: 'SPECIALTY_NOT_ENABLED',
+        });
         return;
       }
 
@@ -669,6 +690,14 @@ specialtyRouter.get(
         }
       }
 
+      if (!(await isTenantSpecialtyEnabled(tenantId, spec.code))) {
+        res.status(403).json({
+          error: 'هذا التخصص غير مفعل في حساب عيادتك الحالي.',
+          code: 'SPECIALTY_NOT_ENABLED',
+        });
+        return;
+      }
+
       const conditions = [
         eq(specialtyExaminations.tenantId, tenantId),
         eq(specialtyExaminations.medicalSpecialtyId, spec.id),
@@ -796,6 +825,14 @@ specialtyRouter.post(
           res.status(404).json({ error: 'قالب الفحص المرجعي غير موجود في عيادتك.' });
           return;
         }
+      }
+
+      if (!(await isTenantSpecialtyEnabled(tenantId, spec.code))) {
+        res.status(403).json({
+          error: 'هذا التخصص غير مفعل في حساب عيادتك الحالي. لا يمكن تسجيل كشف سريري لتخصص غير مفعل.',
+          code: 'SPECIALTY_NOT_ENABLED',
+        });
+        return;
       }
 
       // Validate structured specialty clinical fields

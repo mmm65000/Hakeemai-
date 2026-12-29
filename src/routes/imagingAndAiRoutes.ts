@@ -49,7 +49,10 @@ import {
   issueSignedMedicalImageToken,
   verifySignedMedicalImageToken,
 } from '../utils/specialtyClinicalCalculators.ts';
-import { ensureClinicSpecialtiesInitialized } from '../db/seedSpecialties.ts';
+import {
+  ensureClinicSpecialtiesInitialized,
+  isTenantSpecialtyEnabled,
+} from '../db/seedSpecialties.ts';
 import { recordAuditLog } from '../services/auditService.ts';
 import {
   executeAiSmileDesignAnalysis,
@@ -1189,6 +1192,14 @@ imagingAndAiRouter.post(
         }
       }
 
+      if (!(await isTenantSpecialtyEnabled(tenantId, parsed.data.specialtyCode))) {
+        res.status(403).json({
+          error: 'هذا التخصص غير مفعل في حساب عيادتك الحالي.',
+          code: 'SPECIALTY_NOT_ENABLED',
+        });
+        return;
+      }
+
       const output = await executeSpecialtyClinicalCopilot({
         tenantId,
         ctx,
@@ -1271,6 +1282,20 @@ imagingAndAiRouter.post(
 // 3. HAKEEM DENTAL AI & AI SMILE DESIGN ENDPOINTS
 // ============================================================================
 
+async function rejectIfSmileDentistryDisabled(
+  tenantId: number,
+  res: import('express').Response,
+): Promise<boolean> {
+  if (!(await isTenantSpecialtyEnabled(tenantId, 'DENTISTRY'))) {
+    res.status(403).json({
+      error: 'استوديو طب وتجميل الأسنان غير مفعل في حساب عيادتك الحالي.',
+      code: 'SPECIALTY_NOT_ENABLED',
+    });
+    return true;
+  }
+  return false;
+}
+
 const analyzeSmileDesignSchema = z.object({
   patientId: z.number().int().positive(),
   sourceImageId: z.number().int().positive(),
@@ -1331,6 +1356,8 @@ imagingAndAiRouter.post(
         res.status(404).json({ error: 'الصورة الأصلية المحددة غير موجودة في ملف هذا المريض.' });
         return;
       }
+
+      if (await rejectIfSmileDentistryDisabled(tenantId, res)) return;
 
       const output = await executeAiSmileDesignAnalysis({
         tenantId,
@@ -1418,6 +1445,8 @@ imagingAndAiRouter.post(
         res.status(404).json({ error: 'الصورة الأصلية المحددة غير موجودة في ملف هذا المريض.' });
         return;
       }
+
+      if (await rejectIfSmileDentistryDisabled(tenantId, res)) return;
 
       if (data.aiRequestId) {
         const [reqRow] = await db
@@ -1532,6 +1561,8 @@ imagingAndAiRouter.get(
         return;
       }
 
+      if (await rejectIfSmileDentistryDisabled(tenantId, res)) return;
+
       const conditions = [eq(aiGeneratedImages.tenantId, tenantId)];
       if (patientIdFilter) {
         conditions.push(eq(aiGeneratedImages.patientId, patientIdFilter));
@@ -1621,6 +1652,8 @@ imagingAndAiRouter.post(
         res.status(404).json({ error: 'تصميم المحاكاة المحدد غير موجود في هذه العيادة.' });
         return;
       }
+
+      if (await rejectIfSmileDentistryDisabled(tenantId, res)) return;
 
       let resolvedDoctorId: number | null = null;
       if (parsed.data.doctorId) {

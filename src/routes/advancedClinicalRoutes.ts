@@ -80,7 +80,10 @@ import {
   evaluateInternalMedicineLabsAndRxSafety,
   evaluateOphthalmologyAndOrthopedicsMetrics,
 } from '../utils/specialtyClinicalCalculators.ts';
-import { ensureClinicSpecialtiesInitialized } from '../db/seedSpecialties.ts';
+import {
+  ensureClinicSpecialtiesInitialized,
+  isTenantSpecialtyEnabled,
+} from '../db/seedSpecialties.ts';
 import { recordAuditLog } from '../services/auditService.ts';
 
 export const advancedClinicalRouter = Router();
@@ -247,6 +250,21 @@ advancedClinicalRouter.post(
 // 2. INTERACTIVE 32-TOOTH FDI DENTAL CHART (/api/dental/chart/:patientId)
 // ============================================================================
 
+async function rejectIfDentistryDisabled(
+  tenantId: number,
+  res: import('express').Response,
+): Promise<boolean> {
+  const enabled = await isTenantSpecialtyEnabled(tenantId, 'DENTISTRY');
+  if (!enabled) {
+    res.status(403).json({
+      error: 'وحدة طب وجراحة الأسنان غير مفعلة في حساب عيادتك الحالي.',
+      code: 'SPECIALTY_NOT_ENABLED',
+    });
+    return true;
+  }
+  return false;
+}
+
 const upsertToothConditionSchema = z.object({
   toothNumber: z
     .string()
@@ -280,6 +298,7 @@ advancedClinicalRouter.get(
         res.status(404).json({ error: 'المريض المحدد غير موجود في هذه العيادة.' });
         return;
       }
+      if (await rejectIfDentistryDisabled(tenantId, res)) return;
 
       const conditions = await db
         .select()
@@ -319,6 +338,7 @@ advancedClinicalRouter.put(
         res.status(404).json({ error: 'المريض المحدد غير موجود في هذه العيادة.' });
         return;
       }
+      if (await rejectIfDentistryDisabled(tenantId, res)) return;
 
       const parsed = upsertToothConditionSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -450,6 +470,7 @@ advancedClinicalRouter.get(
         }
         conditions.push(eq(dentalTreatmentPlans.patientId, pid));
       }
+      if (await rejectIfDentistryDisabled(tenantId, res)) return;
 
       const [tenantRow] = await db
         .select({ currency: tenants.currency })
@@ -564,6 +585,7 @@ advancedClinicalRouter.post(
         res.status(404).json({ error: 'الطبيب المحدد غير موجود في هذه العيادة.' });
         return;
       }
+      if (await rejectIfDentistryDisabled(tenantId, res)) return;
 
       if (data.consentId) {
         const [consentRow] = await db
@@ -686,6 +708,7 @@ advancedClinicalRouter.patch(
         res.status(404).json({ error: 'خطة العلاج غير موجودة في هذه العيادة.' });
         return;
       }
+      if (await rejectIfDentistryDisabled(tenantId, res)) return;
 
       const updatedPhases = (existing.phasesJson ?? []).map((ph) =>
         ph.phaseOrder === parsed.data.phaseOrder ? { ...ph, status: parsed.data.status } : ph,
@@ -747,6 +770,7 @@ advancedClinicalRouter.post(
         res.status(404).json({ error: 'خطة العلاج غير موجودة في هذه العيادة.' });
         return;
       }
+      if (await rejectIfDentistryDisabled(tenantId, res)) return;
 
       const [updated] = await db
         .update(dentalTreatmentPlans)
@@ -823,6 +847,7 @@ advancedClinicalRouter.post(
         res.status(404).json({ error: 'خطة علاج الأسنان غير موجودة في هذه العيادة.' });
         return;
       }
+      if (await rejectIfDentistryDisabled(tenantId, res)) return;
 
       const markerPrefix = `${formatDentalPlanInvoiceMarker(existingPlan.id)}%`;
       const [existingLinkedInvoice] = await db
@@ -1080,6 +1105,14 @@ advancedClinicalRouter.post(
           res.status(404).json({ error: 'الطبيب المحدد غير موجود في هذه العيادة.' });
           return;
         }
+      }
+
+      if (!(await isTenantSpecialtyEnabled(tenantId, data.specialtyCode))) {
+        res.status(403).json({
+          error: 'التخصص المحدد للإملاء الصوتي غير مفعل في حساب عيادتك الحالي.',
+          code: 'SPECIALTY_NOT_ENABLED',
+        });
+        return;
       }
 
       // Fetch patient non-PII clinical context (strip name, phone, national ID, address)
@@ -2080,6 +2113,41 @@ advancedClinicalRouter.post(
       if (!(await verifyPatientInTenant(tenantId, data.patientId))) {
         res.status(404).json({ error: 'ملف المريض غير موجود في هذه العيادة.' });
         return;
+      }
+
+      if (data.workbenchType === 'CARDIOLOGY_ECG_ECHO') {
+        if (!(await isTenantSpecialtyEnabled(tenantId, 'CARDIOLOGY'))) {
+          res.status(403).json({
+            error: 'أداة تخطيط القلب والإيكو مخصصة لعيادات القلب المفعلة فقط.',
+            code: 'SPECIALTY_NOT_ENABLED',
+          });
+          return;
+        }
+      } else if (data.workbenchType === 'DERMATOLOGY_ABCDE') {
+        const [dermOk, cosmOk] = await Promise.all([
+          isTenantSpecialtyEnabled(tenantId, 'DERMATOLOGY'),
+          isTenantSpecialtyEnabled(tenantId, 'COSMETIC_MEDICINE'),
+        ]);
+        if (!dermOk && !cosmOk) {
+          res.status(403).json({
+            error: 'أداة فحص الآفات الجلدية ABCDE مخصصة لعيادات الجلدية والتجميل المفعلة فقط.',
+            code: 'SPECIALTY_NOT_ENABLED',
+          });
+          return;
+        }
+      } else if (data.workbenchType === 'OPHTHALMOLOGY_ORTHO_METRICS') {
+        const [eyeOk, orthoOk, physioOk] = await Promise.all([
+          isTenantSpecialtyEnabled(tenantId, 'OPHTHALMOLOGY'),
+          isTenantSpecialtyEnabled(tenantId, 'ORTHOPEDICS'),
+          isTenantSpecialtyEnabled(tenantId, 'PHYSIOTHERAPY'),
+        ]);
+        if (!eyeOk && !orthoOk && !physioOk) {
+          res.status(403).json({
+            error: 'حاسبة قياسات ضغط العين ومدى الحركة مخصصة لعيادات العيون والعظام والعلاج الطبيعي المفعلة فقط.',
+            code: 'SPECIALTY_NOT_ENABLED',
+          });
+          return;
+        }
       }
 
       const [[patRow], allergyRows] = await Promise.all([

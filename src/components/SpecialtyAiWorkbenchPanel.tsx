@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../lib/firebase';
 import type { AppLanguage, MedicalSpecialtyCode } from '../types/hakeem';
+import { getAllowedWorkbenchModesForSpecialties } from '../utils/specialtyIsolationLogic';
 import type {
   CardiologyWorkbenchAssessment,
   DermatologyAbcdeAssessment,
@@ -58,6 +59,7 @@ interface SpecialtyAiWorkbenchPanelProps {
   canUseAi: boolean;
   initialPatientId?: number;
   initialSpecialtyCode?: MedicalSpecialtyCode;
+  enabledSpecialtyCodes?: MedicalSpecialtyCode[];
   onRequestPrint: (title: string, lines: string[]) => void;
   onNotify: (msg: string, type?: 'success' | 'error') => void;
   onDataChanged?: () => void;
@@ -77,16 +79,35 @@ export function SpecialtyAiWorkbenchPanel({
   canUseAi,
   initialPatientId,
   initialSpecialtyCode,
+  enabledSpecialtyCodes,
   onRequestPrint,
   onNotify,
   onDataChanged,
 }: SpecialtyAiWorkbenchPanelProps) {
   const isAr = language === 'ar';
 
+  const allowedModes = getAllowedWorkbenchModesForSpecialties(enabledSpecialtyCodes);
+  const hasInternalMedicineEnabled =
+    !enabledSpecialtyCodes ||
+    enabledSpecialtyCodes.length === 0 ||
+    enabledSpecialtyCodes.includes('INTERNAL_MEDICINE');
+
+  const resolvePreferredMode = (preferredCode?: MedicalSpecialtyCode): SpecialtyWorkbenchMode => {
+    if (preferredCode) {
+      const mapped = mapSpecialtyToWorkbench(preferredCode);
+      if (allowedModes.includes(mapped)) return mapped;
+    }
+    if (enabledSpecialtyCodes && enabledSpecialtyCodes.length > 0) {
+      const primaryMapped = mapSpecialtyToWorkbench(enabledSpecialtyCodes[0]);
+      if (allowedModes.includes(primaryMapped)) return primaryMapped;
+    }
+    return allowedModes[0] ?? 'INTERNAL_MEDICINE_LABS_RX';
+  };
+
   const [patients, setPatients] = useState<PatientBasicOption[]>([]);
   const [selectedPatientId, setSelectedPatientId] = useState<number>(initialPatientId ?? 0);
-  const [activeMode, setActiveMode] = useState<SpecialtyWorkbenchMode>(
-    mapSpecialtyToWorkbench(initialSpecialtyCode),
+  const [activeMode, setActiveMode] = useState<SpecialtyWorkbenchMode>(() =>
+    resolvePreferredMode(initialSpecialtyCode),
   );
   const [generateAiDraft, setGenerateAiDraft] = useState<boolean>(false);
   const [loadingPatients, setLoadingPatients] = useState<boolean>(true);
@@ -144,10 +165,16 @@ export function SpecialtyAiWorkbenchPanel({
 
   useEffect(() => {
     if (initialSpecialtyCode) {
-      setActiveMode(mapSpecialtyToWorkbench(initialSpecialtyCode));
+      const next = resolvePreferredMode(initialSpecialtyCode);
+      setActiveMode(next);
+      setResult(null);
+      return;
+    }
+    if (!allowedModes.includes(activeMode)) {
+      setActiveMode(resolvePreferredMode());
       setResult(null);
     }
-  }, [initialSpecialtyCode]);
+  }, [initialSpecialtyCode, enabledSpecialtyCodes]);
 
   useEffect(() => {
     const loadPatients = async () => {
@@ -347,7 +374,7 @@ export function SpecialtyAiWorkbenchPanel({
     );
   };
 
-  const workbenches: Array<{
+  const allWorkbenches: Array<{
     id: SpecialtyWorkbenchMode;
     labelAr: string;
     labelEn: string;
@@ -355,8 +382,12 @@ export function SpecialtyAiWorkbenchPanel({
   }> = [
     {
       id: 'INTERNAL_MEDICINE_LABS_RX',
-      labelAr: 'الباطنة: التحاليل وفحص تعارضات الوصفة والحساسية',
-      labelEn: 'Internal Med: Labs & Rx Safety Guardrail',
+      labelAr: hasInternalMedicineEnabled
+        ? 'الباطنة: التحاليل وفحص تعارضات الوصفة والحساسية'
+        : 'حارس السلامة الدوائية وفحص تعارضات الحساسية والتحاليل',
+      labelEn: hasInternalMedicineEnabled
+        ? 'Internal Med: Labs & Rx Safety Guardrail'
+        : 'Rx Drug-Allergy Safety & Lab Guardrail',
       icon: FlaskConical,
     },
     {
@@ -378,6 +409,7 @@ export function SpecialtyAiWorkbenchPanel({
       icon: Eye,
     },
   ];
+  const workbenches = allWorkbenches.filter((wb) => allowedModes.includes(wb.id));
 
   return (
     <div className="space-y-6">
@@ -392,8 +424,8 @@ export function SpecialtyAiWorkbenchPanel({
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {isAr
-                ? 'مطابقة فورية مع حساسيات المريض وأمراضه المزمنة في قاعدة البيانات، مع حسابات ECG QTc وABCDE وضغط العين ومدى حركة المفاصل'
-                : 'Cross-checks live PostgreSQL patient allergies and chronic conditions alongside deterministic cardiology, dermatology, ophthalmology, and orthopedic calculators'}
+                ? 'أدوات القياس السريري المخصصة لتخصصات عيادتك المفعلة مع مطابقة فورية لحساسيات المريض وأمراضه المزمنة'
+                : 'Clinical calculators scoped to your enabled clinic specialties alongside live patient allergy and chronic disease checks'}
             </p>
           </div>
         </div>

@@ -71,6 +71,9 @@ export interface TenantSummary {
   isActive: boolean;
   planNameAr?: string;
   planCode?: string;
+  primarySpecialtyCode?: MedicalSpecialtyCode | null;
+  enabledSpecialtyCodes?: MedicalSpecialtyCode[];
+  isSingleSpecialty?: boolean;
 }
 
 export interface DashboardMetrics {

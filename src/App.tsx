@@ -43,6 +43,7 @@ import type {
   TenantSummary,
 } from './types/hakeem';
 import { hasPermission, ROLE_LABELS } from './utils/clinicalLogic';
+import { getWorkspaceSpecialtyNavLabel } from './utils/specialtyIsolationLogic';
 import { AuthPortal } from './components/AuthPortal';
 import { DashboardView } from './components/DashboardView';
 import { PatientsView } from './components/PatientsView';
@@ -60,6 +61,8 @@ import type {
 } from './components/DentalSmileStudio';
 import { SuperAdminAndSettingsView } from './components/SuperAdminAndSettingsView';
 import { MultiSpecialtyWorkspaceView } from './components/MultiSpecialtyWorkspaceView';
+import { PublicBookingPortal } from './components/PublicBookingPortal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
 type NavSection =
   | 'dashboard'
@@ -89,11 +92,36 @@ export default function App() {
   const [tenant, setTenant] = useState<TenantSummary | null>(null);
   const [bootstrapping, setBootstrapping] = useState(true);
 
-  const [language, setLanguage] = useState<AppLanguage>('ar');
+  const [language, setLanguage] = useState<AppLanguage>(() => {
+    if (typeof window !== 'undefined') {
+      const urlLang = new URLSearchParams(window.location.search).get('lang');
+      if (urlLang === 'en') return 'en';
+    }
+    return 'ar';
+  });
   const [darkMode, setDarkMode] = useState(false);
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Public Patient Online Booking & Smart Queue Portal (?book=<slug>&track=<code>)
+  const [publicBookingView, setPublicBookingView] = useState<{
+    slug?: string;
+    track?: string;
+  } | null>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const bookSlug = params.get('book');
+      const trackCode = params.get('track');
+      if (bookSlug || trackCode) {
+        return {
+          slug: bookSlug || undefined,
+          track: trackCode || undefined,
+        };
+      }
+    }
+    return null;
+  });
 
   // Notifications & Toasts
   const [notifications, setNotifications] = useState<NotificationRow[]>([]);
@@ -253,7 +281,11 @@ export default function App() {
       },
       {
         id: 'specialties',
-        label: isAr ? 'التخصصات الطبية (12)' : 'Medical Specialties',
+        label: inspectedTenantId
+          ? isAr
+            ? 'التخصصات الطبية'
+            : 'Medical Specialties'
+          : getWorkspaceSpecialtyNavLabel(tenant?.enabledSpecialtyCodes, language),
         icon: Layers,
         visible:
           hasTenantScope && (can('dashboard:read') || can('emr:read') || can('settings:read')),
@@ -320,7 +352,7 @@ export default function App() {
       },
     ];
     return all.filter((item) => item.visible);
-  }, [user, language, hasTenantScope]);
+  }, [user, language, hasTenantScope, inspectedTenantId, tenant?.enabledSpecialtyCodes]);
 
   // Ensure activeSection stays valid when switching roles
   useEffect(() => {
@@ -330,7 +362,15 @@ export default function App() {
     }
   }, [user, navItems, activeSection]);
 
-  const handleAuthenticated = (nextUser: AuthUserSummary, nextTenant: TenantSummary | null) => {
+  const handleAuthenticated = (
+    nextUser: AuthUserSummary,
+    nextTenant: TenantSummary | null,
+    launchDestination?: {
+      section?: 'dashboard' | 'specialties' | 'ai';
+      specialtyCode?: MedicalSpecialtyCode;
+      dentalSubMode?: DentalSubMode;
+    },
+  ) => {
     setInspectedTenantId(null);
     setInspectedTenantName(null);
     setSuperAdminInspectedTenant(null);
@@ -338,6 +378,15 @@ export default function App() {
     setTenant(nextTenant);
     if (nextUser.isSuperAdmin && !nextUser.tenantId) {
       setActiveSection('super_admin');
+    } else if (launchDestination?.section === 'ai') {
+      setAiLaunchConfig({
+        tab: launchDestination.dentalSubMode ? 'dental_smile' : 'specialty_workbench',
+        specialtyCode: launchDestination.specialtyCode,
+        dentalSubMode: launchDestination.dentalSubMode,
+      });
+      setActiveSection('ai');
+    } else if (launchDestination?.section === 'specialties') {
+      setActiveSection('specialties');
     } else {
       setActiveSection('dashboard');
     }
@@ -352,6 +401,39 @@ export default function App() {
     setTenant(null);
     setNotifOpen(false);
   };
+
+  const openPublicBookingPortal = (slug?: string, track?: string) => {
+    const targetSlug = slug || 'hakeem-demo-center';
+    setPublicBookingView({ slug: targetSlug, track });
+    const nextParams = new URLSearchParams();
+    nextParams.set('book', targetSlug);
+    if (track) nextParams.set('track', track);
+    if (language === 'en') nextParams.set('lang', 'en');
+    window.history.replaceState({}, '', `/?${nextParams.toString()}`);
+  };
+
+  const closePublicBookingPortal = () => {
+    setPublicBookingView(null);
+    const nextParams = new URLSearchParams(window.location.search);
+    nextParams.delete('book');
+    nextParams.delete('track');
+    const qs = nextParams.toString();
+    window.history.replaceState({}, '', qs ? `/?${qs}` : '/');
+  };
+
+  if (publicBookingView) {
+    return (
+      <>
+        <PublicBookingPortal
+          initialClinicSlug={publicBookingView.slug}
+          initialTrackingCode={publicBookingView.track}
+          language={language}
+          onBackToPortal={closePublicBookingPortal}
+        />
+        <OfflineIndicator language={language} />
+      </>
+    );
+  }
 
   if (bootstrapping) {
     return (
@@ -368,11 +450,15 @@ export default function App() {
 
   if (!user) {
     return (
-      <AuthPortal
-        onAuthenticated={handleAuthenticated}
-        language={language}
-        onToggleLanguage={() => setLanguage((prev) => (prev === 'ar' ? 'en' : 'ar'))}
-      />
+      <>
+        <AuthPortal
+          onAuthenticated={handleAuthenticated}
+          onOpenPublicBooking={(slug) => openPublicBookingPortal(slug)}
+          language={language}
+          onToggleLanguage={() => setLanguage((prev) => (prev === 'ar' ? 'en' : 'ar'))}
+        />
+        <OfflineIndicator language={language} />
+      </>
     );
   }
 
@@ -523,7 +609,8 @@ export default function App() {
                   );
                 })}
               </nav>
-              <div className="p-3 border-t border-white/10">
+              <div className="p-3 border-t border-white/10 space-y-2">
+                <PWAInstallButton language={language} showFallbackGuide />
                 <button
                   type="button"
                   onClick={() => void handleLogout()}
@@ -569,6 +656,10 @@ export default function App() {
 
             {/* Zone 2: Utility Controls & Account Profile */}
             <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+              <div className="hidden sm:block">
+                <PWAInstallButton language={language} compact showFallbackGuide />
+              </div>
+
               <button
                 type="button"
                 aria-label={isAr ? 'التبديل إلى الإنجليزية' : 'Switch to Arabic'}
@@ -746,6 +837,23 @@ export default function App() {
                 canReadEmr={can('emr:read')}
                 canWriteEmr={can('emr:write')}
                 canWriteSettings={can('settings:write')}
+                enabledSpecialtyCodes={
+                  inspectedTenantId ? undefined : tenant?.enabledSpecialtyCodes
+                }
+                onSpecialtiesUpdated={(codes) => {
+                  if (!inspectedTenantId) {
+                    setTenant((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            enabledSpecialtyCodes: codes,
+                            primarySpecialtyCode: codes[0] ?? null,
+                            isSingleSpecialty: codes.length === 1,
+                          }
+                        : prev,
+                    );
+                  }
+                }}
                 onOpenAiCenter={(tab, specialtyCode, dentalSubMode) => {
                   setAiLaunchConfig({ tab, specialtyCode, dentalSubMode });
                   setActiveSection('ai');
@@ -759,8 +867,12 @@ export default function App() {
             {activeSection === 'patients' && hasTenantScope && (
               <PatientsView
                 currency={currency}
+                clinicName={clinicDisplayName}
                 canWritePatients={can('patients:write')}
                 canWriteEmr={can('emr:write')}
+                enabledSpecialtyCodes={
+                  inspectedTenantId ? undefined : tenant?.enabledSpecialtyCodes
+                }
                 onOpenAiForPatient={
                   can('emr:read')
                     ? (tab, patientId, dentalSubMode) => {
@@ -778,6 +890,9 @@ export default function App() {
               <AppointmentsView
                 currency={currency}
                 canWrite={can('appointments:write')}
+                clinicSlug={tenant?.slug}
+                clinicName={clinicDisplayName}
+                onOpenPublicPortal={(slug) => openPublicBookingPortal(slug)}
                 onNotify={showToast}
               />
             )}
@@ -816,6 +931,9 @@ export default function App() {
                 canReadEmr={can('emr:read')}
                 canWriteEmr={can('emr:write')}
                 canUseAi={can('ai:use')}
+                enabledSpecialtyCodes={
+                  inspectedTenantId ? undefined : tenant?.enabledSpecialtyCodes
+                }
                 initialTab={aiLaunchConfig?.tab}
                 initialSpecialtyCode={aiLaunchConfig?.specialtyCode}
                 initialPatientId={aiLaunchConfig?.patientId}
@@ -873,7 +991,11 @@ export default function App() {
                       ? 'الرئيسية'
                       : 'Home'
                     : item.id === 'specialties'
-                    ? isAr
+                    ? !inspectedTenantId && tenant?.enabledSpecialtyCodes?.length === 1
+                      ? isAr
+                        ? 'العيادة'
+                        : 'Specialty'
+                      : isAr
                       ? 'التخصصات'
                       : 'Specialties'
                     : item.id === 'patients'
@@ -1057,6 +1179,8 @@ export default function App() {
           </div>
         </>
       )}
+
+      <OfflineIndicator language={language} />
     </div>
   );
 }

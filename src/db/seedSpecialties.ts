@@ -251,8 +251,14 @@ async function initClinicSpecialtiesCore(
     .where(eq(specialties.tenantId, tenantId));
 
   const isFirstInit = existingClinicSpecs.length === 0;
+  // Only fall back to a single default specialty when NO initialEnabledCodes AND NO legacy specialties exist
+  const hasExplicitCodes = Array.isArray(initialEnabledCodes) && initialEnabledCodes.length > 0;
   const defaultCodes = new Set(
-    initialEnabledCodes ?? ['DENTISTRY', 'INTERNAL_MEDICINE', 'CARDIOLOGY', 'PEDIATRICS'],
+    hasExplicitCodes
+      ? initialEnabledCodes
+      : legacySpecs.length > 0
+      ? []
+      : ['INTERNAL_MEDICINE'],
   );
 
   for (const medSpec of allMedSpecs) {
@@ -261,8 +267,9 @@ async function initClinicSpecialtiesCore(
     // Match legacy specialty by exact English or Arabic specialty name if already present
     let matchedLegacy = legacySpecs.find(
       (ls) =>
-        ls.nameEn.trim().toLowerCase() === medSpec.nameEn.trim().toLowerCase() ||
-        ls.nameAr.trim() === medSpec.nameAr.trim(),
+        ls.isActive &&
+        (ls.nameEn.trim().toLowerCase() === medSpec.nameEn.trim().toLowerCase() ||
+          ls.nameAr.trim() === medSpec.nameAr.trim()),
     );
 
     const shouldEnable =
@@ -294,6 +301,143 @@ async function initClinicSpecialtiesCore(
       })
       .onConflictDoNothing();
   }
+}
+
+/**
+ * Strictly provisions all 12 `clinic_specialties` rows for a newly registered tenant,
+ * enabling ONLY `selectedCodes` (`isEnabled: true`) and disabling all other specialties (`isEnabled: false`).
+ * Also inserts legacy `specialties` rows ONLY for `selectedCodes`.
+ */
+export async function provisionTenantSelectedSpecialties(
+  tx: Pick<typeof db, 'select' | 'insert'>,
+  params: {
+    tenantId: number;
+    selectedCodes: readonly string[];
+    activatedByUserId?: number | null;
+  },
+): Promise<{
+  primaryLegacySpecialtyId: number | null;
+  primaryMedSpec: typeof medicalSpecialties.$inferSelect | null;
+}> {
+  const allMedSpecs = await tx
+    .select()
+    .from(medicalSpecialties)
+    .orderBy(medicalSpecialties.sortOrder);
+
+  const medSpecByCode = new Map(allMedSpecs.map((m) => [m.code, m]));
+  const orderedSelectedCodes: string[] = [];
+  for (const raw of params.selectedCodes) {
+    const code = raw.trim().toUpperCase();
+    if (medSpecByCode.has(code) && !orderedSelectedCodes.includes(code)) {
+      orderedSelectedCodes.push(code);
+    }
+  }
+  if (orderedSelectedCodes.length === 0 && medSpecByCode.has('INTERNAL_MEDICINE')) {
+    orderedSelectedCodes.push('INTERNAL_MEDICINE');
+  }
+
+  const legacyIdByCode = new Map<string, number>();
+  let primaryLegacySpecialtyId: number | null = null;
+  let primaryMedSpec: typeof medicalSpecialties.$inferSelect | null = null;
+
+  // Insert legacy specialties in exact user-selected order so selectedCodes[0] (primary) gets the lowest ID
+  for (const code of orderedSelectedCodes) {
+    const medSpec = medSpecByCode.get(code)!;
+    const [insertedLegacy] = await tx
+      .insert(specialties)
+      .values({
+        tenantId: params.tenantId,
+        nameAr: medSpec.nameAr,
+        nameEn: medSpec.nameEn,
+        defaultDurationMin: medSpec.defaultDurationMin,
+        isActive: true,
+      })
+      .returning();
+
+    legacyIdByCode.set(code, insertedLegacy.id);
+    if (primaryLegacySpecialtyId === null) {
+      primaryLegacySpecialtyId = insertedLegacy.id;
+      primaryMedSpec = medSpec;
+    }
+  }
+
+  for (const medSpec of allMedSpecs) {
+    const isEnabled = legacyIdByCode.has(medSpec.code);
+    const legacyId = legacyIdByCode.get(medSpec.code) ?? null;
+
+    await tx.insert(clinicSpecialties).values({
+      tenantId: params.tenantId,
+      medicalSpecialtyId: medSpec.id,
+      legacySpecialtyId: legacyId,
+      isEnabled,
+      defaultConsultationFee: medSpec.defaultFee,
+      defaultDurationMin: medSpec.defaultDurationMin,
+      activatedByUserId: params.activatedByUserId ?? null,
+    });
+  }
+
+  return { primaryLegacySpecialtyId, primaryMedSpec };
+}
+
+/**
+ * Returns the ordered list of enabled `MedicalSpecialtyCode` values for a tenant,
+ * preserving the primary registration specialty first.
+ */
+export async function getTenantEnabledSpecialtyCodes(
+  tenantId: number,
+): Promise<string[]> {
+  await ensureClinicSpecialtiesInitialized(tenantId);
+  const rows = await db
+    .select({
+      code: medicalSpecialties.code,
+      legacySpecialtyId: clinicSpecialties.legacySpecialtyId,
+      sortOrder: medicalSpecialties.sortOrder,
+    })
+    .from(clinicSpecialties)
+    .innerJoin(medicalSpecialties, eq(clinicSpecialties.medicalSpecialtyId, medicalSpecialties.id))
+    .where(
+      and(
+        eq(clinicSpecialties.tenantId, tenantId),
+        eq(clinicSpecialties.isEnabled, true),
+      ),
+    );
+
+  rows.sort((a, b) => {
+    if (a.legacySpecialtyId !== null && b.legacySpecialtyId !== null) {
+      return a.legacySpecialtyId - b.legacySpecialtyId;
+    }
+    if (a.legacySpecialtyId !== null) return -1;
+    if (b.legacySpecialtyId !== null) return 1;
+    return a.sortOrder - b.sortOrder;
+  });
+
+  return rows.map((r) => r.code);
+}
+
+/**
+ * Server-side guard check verifying whether a specific medical specialty is enabled for a tenant.
+ */
+export async function isTenantSpecialtyEnabled(
+  tenantId: number,
+  specialtyCode: string,
+): Promise<boolean> {
+  const normalized = specialtyCode.trim().toUpperCase();
+  if (!normalized) return false;
+  await ensureClinicSpecialtiesInitialized(tenantId);
+
+  const rows = await db
+    .select({ isEnabled: clinicSpecialties.isEnabled })
+    .from(clinicSpecialties)
+    .innerJoin(medicalSpecialties, eq(clinicSpecialties.medicalSpecialtyId, medicalSpecialties.id))
+    .where(
+      and(
+        eq(clinicSpecialties.tenantId, tenantId),
+        eq(medicalSpecialties.code, normalized),
+      ),
+    )
+    .limit(1);
+
+  return rows[0]?.isEnabled === true;
 }
 
 async function seedDemoSpecialtyExaminations(demoTenantId: number): Promise<void> {

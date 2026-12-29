@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build",
-    "start": "tsx server.ts",
+    "build": "vite build && esbuild src/apiApp.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/apiApp.mjs",
+    "start": "node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"
@@ -27,6 +27,7 @@
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "vite": "^8.3.0",
+    "vite-plugin-pwa": "^2.0.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -140,6 +140,7 @@ interface AiMedicalCenterViewProps {
   initialSpecialtyCode?: MedicalSpecialtyCode;
   initialPatientId?: number;
   initialDentalSubMode?: DentalSubMode;
+  enabledSpecialtyCodes?: MedicalSpecialtyCode[];
   onRequestPrint: (
     title: string,
     lines: string[],
@@ -172,18 +173,40 @@ export function AiMedicalCenterView({
   initialSpecialtyCode,
   initialPatientId,
   initialDentalSubMode,
+  enabledSpecialtyCodes,
   onRequestPrint,
   onNotify,
 }: AiMedicalCenterViewProps) {
   const isAr = language === 'ar';
 
-  const defaultTab: AiMedicalCenterTab = initialTab
-    ? initialTab
-    : canReadEmr
-    ? 'specialty_copilot'
-    : 'operational_assistant';
+  const availableSpecialties =
+    enabledSpecialtyCodes && enabledSpecialtyCodes.length > 0
+      ? MEDICAL_SPECIALTY_REGISTRY.filter((sp) => enabledSpecialtyCodes.includes(sp.code))
+      : MEDICAL_SPECIALTY_REGISTRY;
 
-  const [activeTab, setActiveTab] = useState<AiMedicalCenterTab>(defaultTab);
+  const isDentistryEnabled =
+    !enabledSpecialtyCodes ||
+    enabledSpecialtyCodes.length === 0 ||
+    enabledSpecialtyCodes.includes('DENTISTRY');
+
+  const isSingleSpecialtyClinic = availableSpecialties.length === 1;
+
+  const resolveValidSpecialty = (preferred?: MedicalSpecialtyCode): MedicalSpecialtyCode => {
+    if (preferred && availableSpecialties.some((sp) => sp.code === preferred)) {
+      return preferred;
+    }
+    return availableSpecialties[0]?.code ?? 'INTERNAL_MEDICINE';
+  };
+
+  const sanitizeTab = (tab?: AiMedicalCenterTab): AiMedicalCenterTab => {
+    if (tab === 'dental_smile' && !isDentistryEnabled) {
+      return canReadEmr ? 'specialty_copilot' : 'operational_assistant';
+    }
+    if (tab) return tab;
+    return canReadEmr ? 'specialty_copilot' : 'operational_assistant';
+  };
+
+  const [activeTab, setActiveTab] = useState<AiMedicalCenterTab>(() => sanitizeTab(initialTab));
   const [overview, setOverview] = useState<AiOverviewResponse | null>(null);
   const [executiveBriefing, setExecutiveBriefing] = useState<{
     date: string;
@@ -200,13 +223,15 @@ export function AiMedicalCenterView({
   const [patients, setPatients] = useState<PatientBasicOption[]>([]);
   const [loadingOverview, setLoadingOverview] = useState<boolean>(true);
 
+  const initialResolvedSpecialty = resolveValidSpecialty(initialSpecialtyCode);
+
   // Specialty Clinical Copilot Form State
   const [selectedSpecialty, setSelectedSpecialty] = useState<MedicalSpecialtyCode>(
-    initialSpecialtyCode ?? 'CARDIOLOGY',
+    initialResolvedSpecialty,
   );
   const [selectedPatientId, setSelectedPatientId] = useState<number>(initialPatientId ?? 0);
   const [clinicalQuestion, setClinicalQuestion] = useState<string>(
-    SPECIALTY_COPILOT_PROMPTS[initialSpecialtyCode ?? 'CARDIOLOGY'] ?? '',
+    SPECIALTY_COPILOT_PROMPTS[initialResolvedSpecialty] ?? '',
   );
   const [runningCopilot, setRunningCopilot] = useState<boolean>(false);
 
@@ -218,16 +243,28 @@ export function AiMedicalCenterView({
 
   useEffect(() => {
     if (initialTab) {
-      setActiveTab(initialTab);
+      setActiveTab(sanitizeTab(initialTab));
     }
-  }, [initialTab]);
+  }, [initialTab, isDentistryEnabled]);
 
   useEffect(() => {
-    if (initialSpecialtyCode) {
+    if (activeTab === 'dental_smile' && !isDentistryEnabled) {
+      setActiveTab(canReadEmr ? 'specialty_copilot' : 'operational_assistant');
+    }
+  }, [activeTab, isDentistryEnabled, canReadEmr]);
+
+  useEffect(() => {
+    if (initialSpecialtyCode && availableSpecialties.some((s) => s.code === initialSpecialtyCode)) {
       setSelectedSpecialty(initialSpecialtyCode);
       setClinicalQuestion(SPECIALTY_COPILOT_PROMPTS[initialSpecialtyCode] ?? '');
+      return;
     }
-  }, [initialSpecialtyCode]);
+    if (!availableSpecialties.some((s) => s.code === selectedSpecialty)) {
+      const nextCode = availableSpecialties[0]?.code ?? 'INTERNAL_MEDICINE';
+      setSelectedSpecialty(nextCode);
+      setClinicalQuestion(SPECIALTY_COPILOT_PROMPTS[nextCode] ?? '');
+    }
+  }, [initialSpecialtyCode, enabledSpecialtyCodes]);
 
   useEffect(() => {
     if (initialPatientId) {
@@ -346,6 +383,14 @@ export function AiMedicalCenterView({
     }
   };
 
+  const visibleModels = (overview?.models ?? []).filter(
+    (m) =>
+      !m.specialtyCode ||
+      !enabledSpecialtyCodes ||
+      enabledSpecialtyCodes.length === 0 ||
+      enabledSpecialtyCodes.includes(m.specialtyCode as MedicalSpecialtyCode),
+  );
+
   const tabs: Array<{
     id: AiMedicalCenterTab;
     labelAr: string;
@@ -355,8 +400,12 @@ export function AiMedicalCenterView({
   }> = [
     {
       id: 'specialty_copilot',
-      labelAr: 'المساعدات السريرية (12 تخصصاً)',
-      labelEn: '12-Specialty Copilots',
+      labelAr: isSingleSpecialtyClinic
+        ? `المساعد السريري — ${availableSpecialties[0].nameAr}`
+        : `المساعدات السريرية (${availableSpecialties.length})`,
+      labelEn: isSingleSpecialtyClinic
+        ? `${availableSpecialties[0].nameEn} Copilot`
+        : `Specialty Copilots (${availableSpecialties.length})`,
       icon: Stethoscope,
       visible: canReadEmr,
     },
@@ -379,7 +428,7 @@ export function AiMedicalCenterView({
       labelAr: 'ذكاء طب الأسنان ومخطط FDI',
       labelEn: 'Dental AI & FDI Chart',
       icon: Smile,
-      visible: canReadEmr,
+      visible: canReadEmr && isDentistryEnabled,
     },
     {
       id: 'imaging_center',
@@ -419,13 +468,21 @@ export function AiMedicalCenterView({
           <div className="space-y-1">
             <h1 className="text-2xl font-bold text-[#173D5A] dark:text-white">
               {isAr
-                ? 'مركز حكيم للذكاء الطبي — HAKEEM AI ENGINE 2.0'
+                ? isSingleSpecialtyClinic
+                  ? `مركز حكيم للذكاء الطبي — ${availableSpecialties[0].nameAr}`
+                  : 'مركز حكيم للذكاء الطبي — HAKEEM AI ENGINE 2.0'
+                : isSingleSpecialtyClinic
+                ? `HAKEEM AI MEDICAL CENTER — ${availableSpecialties[0].nameEn}`
                 : 'HAKEEM AI MEDICAL CENTER — Multi-Specialty Clinical Engine'}
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {isAr
-                ? 'محرك مركزي موحد لتوجيه النماذج، المساعدات السريرية المفسرة للتخصصات الـ 12، تصميم الابتسامة الرقمي، مركز التصوير الطبي، وحوكمة الاعتماد البشري'
-                : 'Centralized medical AI gateway with provider abstraction, explainable clinical copilots, AI Smile Design, medical imaging viewer, and human-in-the-loop governance'}
+                ? isSingleSpecialtyClinic
+                  ? `مساحة ذكاء سريري معزولة ومخصصة لتخصص (${availableSpecialties[0].nameAr}) تشمل المساعد السريري المفسر، فحص التعارضات الدوائية، الكاتب الصوتي، ومركز التصوير الطبي تحت حوكمة الاعتماد البشري`
+                  : 'محرك مركزي موحد لتوجيه النماذج، المساعدات السريرية المفسرة للتخصصات المفعلة بالعيادة، مركز التصوير الطبي، وحوكمة الاعتماد البشري'
+                : isSingleSpecialtyClinic
+                ? `Dedicated clinical AI workspace scoped strictly to ${availableSpecialties[0].nameEn} with explainable copilot, prescription safety, voice scribe, medical imaging, and physician governance`
+                : 'Centralized medical AI gateway scoped to your enabled clinic specialties with explainable clinical copilots, medical imaging viewer, and human-in-the-loop governance'}
             </p>
           </div>
 
@@ -447,7 +504,7 @@ export function AiMedicalCenterView({
                 {isAr ? 'النماذج المسجلة بالحوكمة' : 'Governed AI Models'}
               </div>
               <div className="text-xl font-bold font-mono tabular-nums text-[#173D5A] dark:text-white mt-0.5">
-                {overview.models.length}
+                {visibleModels.length}
               </div>
             </div>
             <div>
@@ -468,10 +525,18 @@ export function AiMedicalCenterView({
             </div>
             <div>
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                {isAr ? 'تصميمات ابتسامة محفوظة' : 'Saved Smile Simulations'}
+                {isDentistryEnabled
+                  ? isAr
+                    ? 'تصميمات ابتسامة محفوظة'
+                    : 'Saved Smile Simulations'
+                  : isAr
+                  ? 'تحليلات سريرية مكتملة'
+                  : 'Completed AI Analyses'}
               </div>
               <div className="text-xl font-bold font-mono tabular-nums text-[#173D5A] dark:text-[#4DB7BD] mt-0.5">
-                {overview.usageStats.savedSmileSimulations}
+                {isDentistryEnabled
+                  ? overview.usageStats.savedSmileSimulations
+                  : overview.usageStats.completedRequests}
               </div>
             </div>
           </div>
@@ -576,7 +641,11 @@ export function AiMedicalCenterView({
             <div>
               <h2 className="text-base font-bold text-[#173D5A] dark:text-white">
                 {isAr
-                  ? 'تشغيل المساعد السريري المفسر (12 تخصصاً)'
+                  ? isSingleSpecialtyClinic
+                    ? `تشغيل المساعد السريري المفسر — ${availableSpecialties[0].nameAr}`
+                    : `تشغيل المساعد السريري المفسر (${availableSpecialties.length} تخصصات مفعلة)`
+                  : isSingleSpecialtyClinic
+                  ? `Run Explainable ${availableSpecialties[0].nameEn} Copilot`
                   : 'Run Explainable Specialty Clinical Copilot'}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -589,15 +658,16 @@ export function AiMedicalCenterView({
             <form onSubmit={handleRunClinicalCopilot} className="space-y-3.5 text-xs">
               <div>
                 <label htmlFor="copilot-specialty-select" className="block font-semibold mb-1">
-                  {isAr ? 'التخصص الطبي' : 'Medical Specialty'}
+                  {isAr ? 'التخصص الطبي المفعل بالعيادة' : 'Enabled Clinic Specialty'}
                 </label>
                 <select
                   id="copilot-specialty-select"
                   value={selectedSpecialty}
+                  disabled={isSingleSpecialtyClinic}
                   onChange={(e) => handleSpecialtySelect(e.target.value as MedicalSpecialtyCode)}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-90"
                 >
-                  {MEDICAL_SPECIALTY_REGISTRY.map((sp) => (
+                  {availableSpecialties.map((sp) => (
                     <option key={sp.code} value={sp.code}>
                       {isAr ? sp.nameAr : sp.nameEn}
                     </option>
@@ -886,6 +956,7 @@ export function AiMedicalCenterView({
           canUseAi={canUseAi}
           initialPatientId={initialPatientId}
           initialSpecialtyCode={initialSpecialtyCode}
+          enabledSpecialtyCodes={enabledSpecialtyCodes}
           onRequestPrint={(title, lines) => onRequestPrint(title, lines)}
           onNotify={onNotify}
           onDataChanged={() => void loadAiEngineOverview()}
@@ -900,13 +971,14 @@ export function AiMedicalCenterView({
           canUseAi={canUseAi}
           initialSpecialtyCode={initialSpecialtyCode}
           initialPatientId={initialPatientId}
+          enabledSpecialtyCodes={enabledSpecialtyCodes}
           onNotify={onNotify}
           onDataChanged={() => void loadAiEngineOverview()}
         />
       )}
 
       {/* TAB 2: HAKEEM DENTAL AI, 32-TOOTH FDI CHART, DENTAL X-RAY AI & ORTHODONTIC SIMULATION */}
-      {activeTab === 'dental_smile' && canReadEmr && (
+      {activeTab === 'dental_smile' && canReadEmr && isDentistryEnabled && (
         <DentalSmileStudio
           language={language}
           canWriteEmr={canWriteEmr}
@@ -935,6 +1007,7 @@ export function AiMedicalCenterView({
           canUseAi={canUseAi}
           initialSpecialtyFilter={initialSpecialtyCode}
           initialPatientId={initialPatientId}
+          enabledSpecialtyCodes={enabledSpecialtyCodes}
           onRequestPrint={onRequestPrint}
           onNotify={onNotify}
         />
@@ -969,7 +1042,7 @@ export function AiMedicalCenterView({
             </div>
 
             <div className="divide-y divide-slate-200 dark:divide-slate-800">
-              {(overview?.models ?? []).map((m) => {
+              {visibleModels.map((m) => {
                 const ver = m.versions[0];
                 const isBlocked = ver?.validationStatus === 'UNVALIDATED_BLOCKED';
                 return (
