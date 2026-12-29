@@ -12,7 +12,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
+        includeAssets: ['favicon.ico', 'favicon-32x32.png', 'apple-touch-icon.png', 'logo.png', 'icon.svg'],
         manifest: {
           id: '/',
           name: 'HAKEEM AI — نظام حكيم الذكي لإدارة العيادات',

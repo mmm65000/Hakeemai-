@@ -438,7 +438,13 @@ export default function App() {
   if (bootstrapping) {
     return (
       <div className="min-h-screen bg-[#F4F7FA] dark:bg-slate-950 flex items-center justify-center p-6">
-        <div className="text-center space-y-2">
+        <div className="text-center space-y-3">
+          <img
+            src="/logo.png"
+            alt="شعار HAKEEM AI"
+            referrerPolicy="no-referrer"
+            className="w-16 h-16 rounded-2xl object-contain mx-auto shadow-sm"
+          />
           <div className="text-xl font-bold text-[#173D5A] dark:text-slate-100">HAKEEM AI · حكيم</div>
           <div className="text-sm text-slate-500 dark:text-slate-400">
             جاري تهيئة بيئة العمل الطبية الآمنة...
@@ -479,15 +485,26 @@ export default function App() {
             sidebarCollapsed ? 'w-20' : 'w-64'
           }`}
         >
-          <div className="h-16 px-4 flex items-center justify-between border-b border-white/10">
+          <div className="h-16 px-3.5 flex items-center justify-between gap-2 border-b border-white/10">
             {!sidebarCollapsed ? (
-              <div className="truncate">
-                <div className="text-lg font-bold tracking-tight text-white whitespace-nowrap">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img
+                  src="/logo.png"
+                  alt="شعار HAKEEM AI"
+                  referrerPolicy="no-referrer"
+                  className="w-8 h-8 rounded-lg object-contain shrink-0"
+                />
+                <div className="text-base font-bold tracking-tight text-white truncate">
                   HAKEEM AI · حكيم
                 </div>
               </div>
             ) : (
-              <span className="text-base font-bold text-[#4DB7BD] mx-auto">حكيم</span>
+              <img
+                src="/logo.png"
+                alt="شعار HAKEEM AI"
+                referrerPolicy="no-referrer"
+                className="w-8 h-8 rounded-lg object-contain shrink-0 mx-auto"
+              />
             )}
             <button
               type="button"
@@ -567,8 +584,16 @@ export default function App() {
               aria-hidden="true"
             />
             <aside className="relative z-10 w-72 max-w-[85vw] bg-[#173D5A] text-white flex flex-col h-full">
-              <div className="h-14 px-4 flex items-center justify-between border-b border-white/10">
-                <span className="text-base font-bold">HAKEEM AI · حكيم</span>
+              <div className="h-14 px-4 flex items-center justify-between gap-2 border-b border-white/10">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <img
+                    src="/logo.png"
+                    alt="شعار HAKEEM AI"
+                    referrerPolicy="no-referrer"
+                    className="w-8 h-8 rounded-lg object-contain shrink-0"
+                  />
+                  <span className="text-base font-bold truncate">HAKEEM AI · حكيم</span>
+                </div>
                 <button
                   type="button"
                   aria-label="إغلاق القائمة"
@@ -1146,10 +1171,18 @@ export default function App() {
 
           {/* Dedicated @media print container */}
           <div className="hidden print:block print-container p-8 text-black bg-white">
-            <div className="border-b-2 border-slate-800 pb-4 mb-6">
-              <h1 className="text-xl font-bold">{clinicDisplayName}</h1>
-              {tenant?.prescriptionHeader && <p className="text-xs mt-1">{tenant.prescriptionHeader}</p>}
-              <h2 className="text-lg font-semibold mt-3">{printDoc.title}</h2>
+            <div className="border-b-2 border-slate-800 pb-4 mb-6 flex items-start justify-between gap-4">
+              <div>
+                <h1 className="text-xl font-bold">{clinicDisplayName}</h1>
+                {tenant?.prescriptionHeader && <p className="text-xs mt-1">{tenant.prescriptionHeader}</p>}
+                <h2 className="text-lg font-semibold mt-3">{printDoc.title}</h2>
+              </div>
+              <img
+                src="/logo.png"
+                alt="HAKEEM AI"
+                referrerPolicy="no-referrer"
+                className="w-12 h-12 rounded-lg object-contain shrink-0"
+              />
             </div>
 
             {printDoc.images && printDoc.images.length > 0 && (

@@ -435,12 +435,18 @@ export function AuthPortal({
       {/* Top 3-Zone Navigation Bar adhering strictly to Top Bar Contract */}
       <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-8 px-4 sm:px-6 lg:px-8 py-3.5">
-          {/* Zone 1: Single clean text element wordmark */}
+          {/* Zone 1: Single clean brand lockup with official app icon */}
           <a
             href="#top"
-            className="text-lg sm:text-xl font-bold tracking-tight text-[#173D5A] dark:text-white whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2.5 text-lg sm:text-xl font-bold tracking-tight text-[#173D5A] dark:text-white whitespace-nowrap shrink-0"
           >
-            {isAr ? 'HAKEEM AI · حكيم' : 'HAKEEM AI'}
+            <img
+              src="/logo.png"
+              alt={isAr ? 'شعار HAKEEM AI' : 'HAKEEM AI Logo'}
+              referrerPolicy="no-referrer"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg object-contain shrink-0"
+            />
+            <span>{isAr ? 'HAKEEM AI · حكيم' : 'HAKEEM AI'}</span>
           </a>
 
           {/* Zone 2: 5 concise single-line text navigation links */}
@@ -607,6 +613,26 @@ export function AuthPortal({
             {/* Right / Interactive Access, Onboarding & Instant Demo Card */}
             <div className="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 flex flex-col justify-between">
               <div>
+                {/* Official App Emblem & Clinic Portal Identity */}
+                <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100 dark:border-slate-800">
+                  <img
+                    src="/logo.png"
+                    alt={isAr ? 'أيقونة تطبيق HAKEEM AI' : 'HAKEEM AI App Icon'}
+                    referrerPolicy="no-referrer"
+                    className="w-11 h-11 rounded-xl object-contain shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-[#173D5A] dark:text-white truncate">
+                      {isAr ? 'بوابة العيادات والأطباء · HAKEEM AI' : 'HAKEEM AI Clinic & Doctor Portal'}
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      {isAr
+                        ? 'بيئة عمل سريرية معزولة ومخصصة لتخصصك الطبي'
+                        : 'Isolated clinical workspace tailored to your medical specialty'}
+                    </div>
+                  </div>
+                </div>
+
                 {/* Segmented Interactive Auth Mode Selector */}
                 <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl mb-6">
                   <button
@@ -1744,7 +1770,13 @@ export function AuthPortal({
       {/* QUIET EDITORIAL FOOTER */}
       <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <img
+              src="/logo.png"
+              alt={isAr ? 'شعار HAKEEM AI' : 'HAKEEM AI Logo'}
+              referrerPolicy="no-referrer"
+              className="w-7 h-7 rounded-lg object-contain shrink-0"
+            />
             <span className="font-bold text-[#173D5A] dark:text-white">
               {isAr ? 'HAKEEM AI · نظام حكيم الذكي' : 'HAKEEM AI Healthcare Cloud'}
             </span>

@@ -307,8 +307,16 @@ export function PublicBookingPortal({
       {/* Clean 3-Zone Public Booking Top Bar */}
       <header className="no-print sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6 py-3">
-          <div className="text-sm sm:text-lg font-bold text-[#173D5A] dark:text-white truncate">
-            {isAr ? 'HAKEEM AI · حجز المرضى' : 'HAKEEM AI · Booking'}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/logo.png"
+              alt={isAr ? 'شعار HAKEEM AI' : 'HAKEEM AI Logo'}
+              referrerPolicy="no-referrer"
+              className="w-8 h-8 rounded-lg object-contain shrink-0"
+            />
+            <span className="text-sm sm:text-lg font-bold text-[#173D5A] dark:text-white truncate">
+              {isAr ? 'HAKEEM AI · حجز المرضى' : 'HAKEEM AI · Booking'}
+            </span>
           </div>
 
           <nav
