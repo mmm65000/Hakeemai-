@@ -29,6 +29,7 @@ import {
   patients,
   prescriptionItems,
   prescriptions,
+  radiologyOrders,
   specialtyExaminations,
   vitalSigns,
 } from '../db/schema.ts';
@@ -45,6 +46,7 @@ import {
   type SmileSimulationTypeCode,
 } from '../utils/aiGovernanceLogic.ts';
 import {
+  classifyInvestigationOrderType,
   evaluateSpecialtyMedicationSafety,
   getSpecialtyAiSuiteProfile,
   type ProposedAiMedicationDraft,
@@ -105,8 +107,7 @@ class GoogleGeminiProviderAdapter implements IAiModelProviderAdapter {
     const startedAt = Date.now();
     const ai = getServerGeminiClient();
     const baseModel = providerModelId.startsWith('gemini-') ? providerModelId : 'gemini-helium';
-    const effectiveModel =
-      request.imageInput && baseModel === 'gemini-helium' ? 'gemini-3.5-flash-lite' : baseModel;
+    const effectiveModel = baseModel === 'gemini-helium' ? 'gemini-3.5-flash-lite' : baseModel;
     const supportsMinimalThinking =
       effectiveModel === 'gemini-helium' || effectiveModel === 'gemini-3.5-flash-lite';
 
@@ -2402,4 +2403,500 @@ export async function approveSpecialtyAiDraftToEmrAndPrescription(params: {
 
   return txResult;
 }
+
+// ============================================================================
+// 6. CROSS-MODULE CLINICAL AI: 1-CLICK INVESTIGATION DISPATCH, LAB/RAD RESULT
+//    INTERPRETER & PHARMACIST PRESCRIPTION SAFETY CHECK
+// ============================================================================
+
+export async function dispatchRecommendedInvestigationsToOrders(params: {
+  tenantId: number;
+  ctx: AuthContext;
+  patientId: number;
+  doctorId: number;
+  specialtyCode: MedicalSpecialtyCode;
+  investigations: string[];
+  priority?: 'NORMAL' | 'URGENT';
+  clinicalNotes?: string;
+}) {
+  const [patientRow] = await db
+    .select({ id: patients.id })
+    .from(patients)
+    .where(and(eq(patients.id, params.patientId), eq(patients.tenantId, params.tenantId)))
+    .limit(1);
+
+  if (!patientRow) {
+    throw new Error('ملف المريض غير موجود في هذه العيادة.');
+  }
+
+  const cleanedItems = params.investigations
+    .map((item) => item.trim())
+    .filter((item) => item.length >= 2)
+    .slice(0, 12);
+
+  if (cleanedItems.length === 0) {
+    throw new Error('لا توجد فحوصات أو أشعة محددة لإرسالها إلى المختبر.');
+  }
+
+  const priority = params.priority === 'URGENT' ? 'URGENT' : 'NORMAL';
+
+  return db.transaction(async (tx) => {
+    const createdLabOrders: Array<typeof laboratoryOrders.$inferSelect> = [];
+    const createdRadiologyOrders: Array<typeof radiologyOrders.$inferSelect> = [];
+
+    for (const rawInv of cleanedItems) {
+      const classified = classifyInvestigationOrderType(rawInv);
+      if (classified.orderType === 'RADIOLOGY') {
+        const [rad] = await tx
+          .insert(radiologyOrders)
+          .values({
+            tenantId: params.tenantId,
+            patientId: params.patientId,
+            doctorId: params.doctorId,
+            modality: classified.modality,
+            bodyRegion: classified.bodyRegion,
+            status: 'REQUESTED',
+            reportText: null,
+          })
+          .returning();
+        createdRadiologyOrders.push(rad);
+      } else {
+        const [lab] = await tx
+          .insert(laboratoryOrders)
+          .values({
+            tenantId: params.tenantId,
+            patientId: params.patientId,
+            doctorId: params.doctorId,
+            testName: classified.testName,
+            category: classified.category,
+            priority,
+            status: 'REQUESTED',
+            clinicalNotes:
+              params.clinicalNotes?.trim() ||
+              `طلب تلقائي من استوديو الذكاء السريري (${params.specialtyCode})`,
+          })
+          .returning();
+        createdLabOrders.push(lab);
+      }
+    }
+
+    return {
+      totalDispatched: createdLabOrders.length + createdRadiologyOrders.length,
+      createdLabOrders,
+      createdRadiologyOrders,
+    };
+  });
+}
+
+export async function executeLabOrRadiologyAiInterpretation(params: {
+  tenantId: number;
+  ctx: AuthContext;
+  orderType: 'LAB' | 'RADIOLOGY';
+  orderId?: number | null;
+  patientId?: number | null;
+  testOrStudyTitle?: string;
+  rawResultOrReportText?: string;
+  language?: 'ar' | 'en';
+  ipAddress?: string | null;
+}) {
+  let resolvedPatientId = params.patientId ?? null;
+  let resolvedTitle = (params.testOrStudyTitle ?? '').trim();
+  let resolvedResultText = (params.rawResultOrReportText ?? '').trim();
+
+  if (params.orderId) {
+    if (params.orderType === 'LAB') {
+      const [labOrd] = await db
+        .select()
+        .from(laboratoryOrders)
+        .where(
+          and(
+            eq(laboratoryOrders.id, params.orderId),
+            eq(laboratoryOrders.tenantId, params.tenantId),
+          ),
+        )
+        .limit(1);
+      if (!labOrd) {
+        throw new Error('طلب التحليل المخبري غير موجود في هذه العيادة.');
+      }
+      resolvedPatientId = labOrd.patientId;
+      if (!resolvedTitle) {
+        resolvedTitle = `${labOrd.testName} (${labOrd.category})`;
+      }
+      if (!resolvedResultText) {
+        const resRows = await db
+          .select()
+          .from(laboratoryResults)
+          .where(
+            and(
+              eq(laboratoryResults.labOrderId, labOrd.id),
+              eq(laboratoryResults.tenantId, params.tenantId),
+            ),
+          )
+          .orderBy(desc(laboratoryResults.id));
+        resolvedResultText = resRows
+          .map(
+            (r) =>
+              `${r.resultSummary}${r.referenceRange ? ` [المدى المرجعي: ${r.referenceRange}]` : ''}`,
+          )
+          .join(' | ');
+      }
+    } else {
+      const [radOrd] = await db
+        .select()
+        .from(radiologyOrders)
+        .where(
+          and(
+            eq(radiologyOrders.id, params.orderId),
+            eq(radiologyOrders.tenantId, params.tenantId),
+          ),
+        )
+        .limit(1);
+      if (!radOrd) {
+        throw new Error('طلب الأشعة التشخيصية غير موجود في هذه العيادة.');
+      }
+      resolvedPatientId = radOrd.patientId;
+      if (!resolvedTitle) {
+        resolvedTitle = `${radOrd.modality} — ${radOrd.bodyRegion}`;
+      }
+      if (!resolvedResultText && radOrd.reportText) {
+        resolvedResultText = radOrd.reportText;
+      }
+    }
+  }
+
+  if (!resolvedResultText || resolvedResultText.length < 3) {
+    throw new Error('يرجى إدخال نص النتيجة المخبرية أو تقرير الأشعة أولاً لتفسيرها بالذكاء الاصطناعي.');
+  }
+
+  let sanitizedClinicalBackground = 'لا يتوفر ملف مريض مرتبط';
+  if (resolvedPatientId) {
+    const [pat] = await db
+      .select()
+      .from(patients)
+      .where(and(eq(patients.id, resolvedPatientId), eq(patients.tenantId, params.tenantId)))
+      .limit(1);
+    if (pat) {
+      const allergies = await db
+        .select()
+        .from(patientAllergies)
+        .where(
+          and(
+            eq(patientAllergies.patientId, pat.id),
+            eq(patientAllergies.tenantId, params.tenantId),
+          ),
+        );
+      sanitizedClinicalBackground = sanitizePatientContextForAi({
+        mrn: pat.mrn,
+        age: calculateAge(pat.dateOfBirth) ?? 0,
+        gender: pat.gender,
+        bloodType: pat.bloodType,
+        chronicDiseases: pat.chronicDiseases,
+        currentMedications: pat.currentMedications,
+        allergies: allergies.map((a) => `${a.allergen} (${a.severity})`),
+        recentVisits: [],
+        recentLabs: [],
+      });
+    }
+  }
+
+  const isAr = (params.language ?? 'ar') === 'ar';
+  const adapter = PROVIDER_ADAPTERS.GOOGLE_GEMINI;
+  const providerRes = await adapter.executeStructuredJson('gemini-helium', {
+    systemInstruction: isAr
+      ? 'أنت استشاري طب مختبرات وأشعة تشخيصية في منصة HAKEEM AI. حلل نتيجة الفحص أو تقرير الأشعة بدقة سريرية موجزة باللغة العربية، وحدد القيم غير الطبيعية أو الحرجة، والتشخيص التفريقي المحتمل بكود ICD-10، وتأثير النتيجة على الأدوية الحالية، والخطوات التالية المقترحة للطبيب.'
+      : 'You are a clinical pathology and diagnostic radiology consultant in HAKEEM AI. Interpret the laboratory result or radiology report concisely, flag abnormal/critical findings, suggest ICD-10 follow-up correlation, note medication adjustments, and list recommended next steps.',
+    promptText: [
+      `نوع الفحص: ${params.orderType === 'LAB' ? 'تحليل مخبري (Laboratory)' : 'تقرير أشعة تشخيصية (Radiology)'}`,
+      `اسم الفحص / الدراسة: ${resolvedTitle || 'فحص سريري'}`,
+      `النص / القيم المسجلة: ${resolvedResultText}`,
+      `خلفية المريض السريرية المنزوعة الهوية: ${sanitizedClinicalBackground}`,
+    ].join('\n'),
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        clinicalSummary: { type: 'string' },
+        isCriticalOrAbnormal: { type: 'boolean' },
+        keyFindings: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              parameter: { type: 'string' },
+              status: { type: 'string', enum: ['NORMAL', 'HIGH', 'LOW', 'CRITICAL'] },
+              clinicalMeaning: { type: 'string' },
+            },
+            required: ['parameter', 'status', 'clinicalMeaning'],
+          },
+        },
+        suggestedFollowUpDiagnosis: {
+          type: 'object',
+          properties: {
+            diagnosisText: { type: 'string' },
+            icd10Code: { type: 'string' },
+          },
+          required: ['diagnosisText', 'icd10Code'],
+        },
+        medicationAdjustmentAlerts: {
+          type: 'array',
+          items: { type: 'string' },
+        },
+        recommendedNextActions: {
+          type: 'array',
+          items: { type: 'string' },
+        },
+        uncertaintyDisclaimer: { type: 'string' },
+      },
+      required: [
+        'clinicalSummary',
+        'isCriticalOrAbnormal',
+        'keyFindings',
+        'suggestedFollowUpDiagnosis',
+        'medicationAdjustmentAlerts',
+        'recommendedNextActions',
+        'uncertaintyDisclaimer',
+      ],
+    },
+  });
+
+  const out = providerRes.parsedJson as Record<string, any>;
+
+  await db.insert(aiAuditLogs).values({
+    tenantId: params.tenantId,
+    userId: params.ctx.userId,
+    patientId: resolvedPatientId,
+    aiRequestId: null,
+    specialtyCode: params.orderType === 'RADIOLOGY' ? 'RADIOLOGY' : 'INTERNAL_MEDICINE',
+    action: 'LAB_OR_RAD_AI_INTERPRETED',
+    modelProvider: providerRes.providerCode,
+    modelVersion: providerRes.providerModelId,
+    safetyCheckStatus: out.isCriticalOrAbnormal ? 'ABNORMAL_FLAGGED' : 'WITHIN_EXPECTED_LIMITS',
+    metadataJson: {
+      orderType: params.orderType,
+      orderId: params.orderId ?? null,
+      latencyMs: providerRes.latencyMs,
+    },
+    ipAddress: params.ipAddress ?? null,
+  });
+
+  return {
+    orderType: params.orderType,
+    orderId: params.orderId ?? null,
+    patientId: resolvedPatientId,
+    title: resolvedTitle,
+    latencyMs: providerRes.latencyMs,
+    interpretation: {
+      clinicalSummary: String(out.clinicalSummary ?? ''),
+      isCriticalOrAbnormal: Boolean(out.isCriticalOrAbnormal),
+      keyFindings: Array.isArray(out.keyFindings) ? out.keyFindings : [],
+      suggestedFollowUpDiagnosis: {
+        diagnosisText: String(out.suggestedFollowUpDiagnosis?.diagnosisText ?? ''),
+        icd10Code: String(out.suggestedFollowUpDiagnosis?.icd10Code ?? ''),
+      },
+      medicationAdjustmentAlerts: Array.isArray(out.medicationAdjustmentAlerts)
+        ? out.medicationAdjustmentAlerts
+        : [],
+      recommendedNextActions: Array.isArray(out.recommendedNextActions)
+        ? out.recommendedNextActions
+        : [],
+      uncertaintyDisclaimer: String(out.uncertaintyDisclaimer ?? ''),
+    },
+  };
+}
+
+export async function executePharmacistPrescriptionSafetyCheck(params: {
+  tenantId: number;
+  ctx: AuthContext;
+  prescriptionId: number;
+  language?: 'ar' | 'en';
+  ipAddress?: string | null;
+}) {
+  const [rxRow] = await db
+    .select()
+    .from(prescriptions)
+    .where(
+      and(
+        eq(prescriptions.id, params.prescriptionId),
+        eq(prescriptions.tenantId, params.tenantId),
+      ),
+    )
+    .limit(1);
+
+  if (!rxRow) {
+    throw new Error('الوصفة الطبية غير موجودة في هذه العيادة.');
+  }
+
+  const items = await db
+    .select()
+    .from(prescriptionItems)
+    .where(
+      and(
+        eq(prescriptionItems.prescriptionId, rxRow.id),
+        eq(prescriptionItems.tenantId, params.tenantId),
+      ),
+    );
+
+  if (items.length === 0) {
+    throw new Error('لا تحتوي هذه الوصفة على بنود دوائية لفحصها.');
+  }
+
+  const [patientRow] = await db
+    .select()
+    .from(patients)
+    .where(and(eq(patients.id, rxRow.patientId), eq(patients.tenantId, params.tenantId)))
+    .limit(1);
+
+  if (!patientRow) {
+    throw new Error('ملف المريض المرتبط بالوصفة غير موجود.');
+  }
+
+  const allergyRows = await db
+    .select()
+    .from(patientAllergies)
+    .where(
+      and(
+        eq(patientAllergies.patientId, patientRow.id),
+        eq(patientAllergies.tenantId, params.tenantId),
+      ),
+    );
+
+  const knownAllergies = allergyRows.map((a) => `${a.allergen} (${a.severity})`);
+  const chronicConditions = patientRow.chronicDiseases
+    ? patientRow.chronicDiseases
+        .split(/[،,|;\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+  const currentMedications = patientRow.currentMedications
+    ? patientRow.currentMedications
+        .split(/[،,|;\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+  const ageYears = calculateAge(patientRow.dateOfBirth);
+
+  // 1. Deterministic Hard-Guardrail Drug Safety Check
+  const deterministicSafety = evaluateSpecialtyMedicationSafety({
+    specialtyCode: 'INTERNAL_MEDICINE',
+    medications: items.map((it) => ({
+      drugName: it.medicationName,
+      genericName: it.activeIngredient ?? '',
+      dosage: it.dosage,
+      frequency: it.frequency,
+      duration: it.duration,
+      route: it.route,
+      indication: it.instructions ?? '',
+    })),
+    knownAllergies,
+    chronicConditions,
+    currentMedications,
+    patientAgeYears: ageYears,
+    patientGender: patientRow.gender,
+  });
+
+  // 2. Server-Side Gemini Clinical Pharmacist Interaction & Counseling Review
+  const safeCtx = sanitizePatientContextForAi({
+    mrn: patientRow.mrn,
+    age: ageYears ?? 0,
+    gender: patientRow.gender,
+    bloodType: patientRow.bloodType,
+    chronicDiseases: patientRow.chronicDiseases,
+    currentMedications: patientRow.currentMedications,
+    allergies: knownAllergies,
+    recentVisits: [],
+    recentLabs: [],
+  });
+
+  const isAr = (params.language ?? 'ar') === 'ar';
+  const adapter = PROVIDER_ADAPTERS.GOOGLE_GEMINI;
+  const providerRes = await adapter.executeStructuredJson('gemini-helium', {
+    systemInstruction: isAr
+      ? 'أنت صيدلي إكلينيكي خبير في منصة HAKEEM AI. راجع بنود الوصفة الطبية قبل صرفها من الصيدلية مقارنة بحساسيات المريض وأمراضه المزمنة وأدويته المستمرة وعمره. قدم قرار السلامة للصرف، وأي تداخلات دوائية (Drug-Drug / Drug-Disease)، وإرشادات الصرف للمريض باللغة العربية.'
+      : 'You are a clinical pharmacist in HAKEEM AI. Screen the prescription items before dispensing against patient allergies, chronic illnesses, active medications, and age. Return dispensing clearance level, interaction warnings, and patient counseling points.',
+    promptText: [
+      `خلفية المريض السريرية المنزوعة الهوية: ${safeCtx}`,
+      `أدوية الوصفة المطلوب صرفها:`,
+      ...items.map(
+        (it, idx) =>
+          `${idx + 1}. ${it.medicationName}${it.activeIngredient ? ` (${it.activeIngredient})` : ''} — ${it.dosage} · ${it.frequency} · ${it.duration} (${it.route})`,
+      ),
+    ].join('\n'),
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        dispenseClearance: {
+          type: 'string',
+          enum: ['CLEARED_TO_DISPENSE', 'CAUTION_COUNSELING_REQUIRED', 'HOLD_CONTACT_PRESCRIBER'],
+        },
+        overallSummary: { type: 'string' },
+        interactionWarnings: {
+          type: 'array',
+          items: { type: 'string' },
+        },
+        patientCounselingTips: {
+          type: 'array',
+          items: { type: 'string' },
+        },
+      },
+      required: [
+        'dispenseClearance',
+        'overallSummary',
+        'interactionWarnings',
+        'patientCounselingTips',
+      ],
+    },
+  });
+
+  const aiOut = providerRes.parsedJson as Record<string, any>;
+  const effectiveClearance = deterministicSafety.hasCriticalContraindication
+    ? 'HOLD_CONTACT_PRESCRIBER'
+    : deterministicSafety.totalSafetyAlertsCount > 0 &&
+      aiOut.dispenseClearance === 'CLEARED_TO_DISPENSE'
+    ? 'CAUTION_COUNSELING_REQUIRED'
+    : String(aiOut.dispenseClearance ?? 'CLEARED_TO_DISPENSE');
+
+  await db.insert(aiAuditLogs).values({
+    tenantId: params.tenantId,
+    userId: params.ctx.userId,
+    patientId: patientRow.id,
+    aiRequestId: null,
+    specialtyCode: 'INTERNAL_MEDICINE',
+    action: 'PHARMACIST_PRESCRIPTION_SAFETY_CHECK',
+    modelProvider: providerRes.providerCode,
+    modelVersion: providerRes.providerModelId,
+    safetyCheckStatus: effectiveClearance,
+    metadataJson: {
+      prescriptionId: rxRow.id,
+      itemsCount: items.length,
+      deterministicAlertsCount: deterministicSafety.totalSafetyAlertsCount,
+    },
+    ipAddress: params.ipAddress ?? null,
+  });
+
+  return {
+    prescriptionId: rxRow.id,
+    patientContext: {
+      ageYears,
+      gender: patientRow.gender,
+      knownAllergies,
+      chronicConditions,
+      currentMedications,
+    },
+    dispenseClearance: effectiveClearance as
+      | 'CLEARED_TO_DISPENSE'
+      | 'CAUTION_COUNSELING_REQUIRED'
+      | 'HOLD_CONTACT_PRESCRIBER',
+    hasCriticalContraindication: deterministicSafety.hasCriticalContraindication,
+    itemSafetyBreakdown: deterministicSafety.enrichedMedications,
+    pharmacistAiReview: {
+      overallSummary: String(aiOut.overallSummary ?? ''),
+      interactionWarnings: Array.isArray(aiOut.interactionWarnings)
+        ? aiOut.interactionWarnings
+        : [],
+      patientCounselingTips: Array.isArray(aiOut.patientCounselingTips)
+        ? aiOut.patientCounselingTips
+        : [],
+    },
+  };
+}
+
 

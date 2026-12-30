@@ -166,15 +166,24 @@ async function runCatalogSeed(): Promise<void> {
     .limit(1);
 
   if (demoTenant) {
-    await initClinicSpecialtiesCore(demoTenant.id, [
-      'DENTISTRY',
-      'INTERNAL_MEDICINE',
-      'DERMATOLOGY',
-      'CARDIOLOGY',
-      'OPHTHALMOLOGY',
-      'ORTHOPEDICS',
-      'PEDIATRICS',
-    ]);
+    await initClinicSpecialtiesCore(
+      demoTenant.id,
+      [
+        'DENTISTRY',
+        'INTERNAL_MEDICINE',
+        'DERMATOLOGY',
+        'CARDIOLOGY',
+        'OPHTHALMOLOGY',
+        'ORTHOPEDICS',
+        'PEDIATRICS',
+        'OBGYN',
+        'RADIOLOGY',
+        'ENT',
+        'PHYSIOTHERAPY',
+        'COSMETIC_MEDICINE',
+      ],
+      true,
+    );
     await seedDemoSpecialtyExaminations(demoTenant.id);
     await seedDemoImagingAndAiGovernanceData(demoTenant.id);
     await seedDemoDentalChartAndPlanData(demoTenant.id);
@@ -209,6 +218,7 @@ export async function ensureClinicSpecialtiesInitialized(
 async function initClinicSpecialtiesCore(
   tenantId: number,
   initialEnabledCodes?: string[],
+  forceEnableTargetCodes = false,
 ): Promise<void> {
   const existingClinicSpecs = await db
     .select()
@@ -224,16 +234,47 @@ async function initClinicSpecialtiesCore(
     if (
       initialEnabledCodes &&
       initialEnabledCodes.length > 1 &&
-      existingClinicSpecs.filter((c) => c.isEnabled).length <= 1
+      (forceEnableTargetCodes || existingClinicSpecs.filter((c) => c.isEnabled).length <= 1)
     ) {
       const targetCodes = new Set(initialEnabledCodes);
+      const legacySpecs = await db
+        .select()
+        .from(specialties)
+        .where(eq(specialties.tenantId, tenantId));
       for (const medSpec of allMedSpecs) {
         if (!targetCodes.has(medSpec.code)) continue;
         const row = existingClinicSpecs.find((c) => c.medicalSpecialtyId === medSpec.id);
-        if (row && !row.isEnabled) {
+        if (row && (!row.isEnabled || !row.legacySpecialtyId)) {
+          let matchedLegacyId = row.legacySpecialtyId;
+          if (!matchedLegacyId) {
+            const existingLegacy = legacySpecs.find(
+              (ls) =>
+                ls.nameEn.trim().toLowerCase() === medSpec.nameEn.trim().toLowerCase() ||
+                ls.nameAr.trim() === medSpec.nameAr.trim(),
+            );
+            if (existingLegacy) {
+              matchedLegacyId = existingLegacy.id;
+            } else {
+              const [createdLegacy] = await db
+                .insert(specialties)
+                .values({
+                  tenantId,
+                  nameAr: medSpec.nameAr,
+                  nameEn: medSpec.nameEn,
+                  defaultDurationMin: medSpec.defaultDurationMin,
+                  isActive: true,
+                })
+                .returning();
+              matchedLegacyId = createdLegacy?.id ?? null;
+            }
+          }
           await db
             .update(clinicSpecialties)
-            .set({ isEnabled: true, updatedAt: new Date() })
+            .set({
+              isEnabled: true,
+              legacySpecialtyId: matchedLegacyId,
+              updatedAt: new Date(),
+            })
             .where(eq(clinicSpecialties.id, row.id));
         }
       }

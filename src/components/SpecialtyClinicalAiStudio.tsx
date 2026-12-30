@@ -7,10 +7,12 @@ import {
   FileCheck2,
   FlaskConical,
   ImagePlus,
+  MessageCircle,
   Pill,
   Plus,
   Printer,
   ScanLine,
+  Send,
   ShieldAlert,
   Stethoscope,
   Trash2,
@@ -21,8 +23,11 @@ import type { AppLanguage, MedicalSpecialtyCode } from '../types/hakeem';
 import { MEDICAL_SPECIALTY_REGISTRY } from '../specialties/registry';
 import type { ImagingModalityCode } from '../utils/aiGovernanceLogic';
 import {
+  evaluateDermLaserAndIsotretinoin,
+  evaluateEntCentorAndAudiometry,
   evaluateObgynAntenatalMetrics,
   evaluatePediatricDosingAndGrowth,
+  evaluatePhysioRehabRecovery,
   evaluateRadiologyContrastSafety,
   getSpecialtyAiSuiteProfile,
   type EnrichedMedicationSuggestion,
@@ -32,12 +37,14 @@ import {
 import { generateSpecialtyDemoScanDataUrl } from '../utils/specialtyDemoScanCanvas';
 import type { PrintableImageBlock } from './DentalSmileStudio';
 import { SpecialtyAiWorkbenchPanel } from './SpecialtyAiWorkbenchPanel';
+import { WhatsAppShareModal, type WhatsAppSharePayload } from './WhatsAppShareModal';
 
 interface PatientBasicOption {
   id: number;
   fullName: string;
   mrn: string;
   gender?: string;
+  phone?: string | null;
 }
 
 interface DoctorBasicOption {
@@ -309,6 +316,12 @@ export function SpecialtyClinicalAiStudio({
     diagnosisText: string;
     medsCount: number;
   } | null>(null);
+  const [dispatchingOrders, setDispatchingOrders] = useState<boolean>(false);
+  const [dispatchedSummary, setDispatchedSummary] = useState<{
+    labCount: number;
+    radCount: number;
+  } | null>(null);
+  const [whatsAppPayload, setWhatsAppPayload] = useState<WhatsAppSharePayload | null>(null);
 
   // =========================================================================
   // SUB-MODE 3 STATE: EXTENDED SPECIALTY QUANTITATIVE CALCULATORS
@@ -329,6 +342,33 @@ export function SpecialtyClinicalAiStudio({
   const [radCalcFemale, setRadCalcFemale] = useState<boolean>(false);
   const [radCalcMetformin, setRadCalcMetformin] = useState<boolean>(true);
   const [radCalcAllergy, setRadCalcAllergy] = useState<boolean>(false);
+
+  // ENT Centor & Pure-Tone Audiometry Calculator
+  const [entAge, setEntAge] = useState<number>(11);
+  const [entExudate, setEntExudate] = useState<boolean>(true);
+  const [entNodes, setEntNodes] = useState<boolean>(true);
+  const [entFever, setEntFever] = useState<boolean>(true);
+  const [entNoCough, setEntNoCough] = useState<boolean>(true);
+  const [entPta500, setEntPta500] = useState<number>(30);
+  const [entPta1000, setEntPta1000] = useState<number>(35);
+  const [entPta2000, setEntPta2000] = useState<number>(40);
+  const [entPta4000, setEntPta4000] = useState<number>(45);
+
+  // Dermatology & Cosmetic Laser / Isotretinoin Calculator
+  const [dermFitz, setDermFitz] = useState<1 | 2 | 3 | 4 | 5 | 6>(4);
+  const [dermTanned, setDermTanned] = useState<boolean>(false);
+  const [dermWeight, setDermWeight] = useState<number>(62);
+  const [dermDailyMg, setDermDailyMg] = useState<number>(40);
+  const [dermDays, setDermDays] = useState<number>(75);
+
+  // Physiotherapy & Orthopedics ROM / Rehab Recovery Calculator
+  const [physioActiveRom, setPhysioActiveRom] = useState<number>(105);
+  const [physioTargetRom, setPhysioTargetRom] = useState<number>(135);
+  const [physioVasInit, setPhysioVasInit] = useState<number>(8);
+  const [physioVasCurr, setPhysioVasCurr] = useState<number>(3);
+  const [physioMmt, setPhysioMmt] = useState<number>(4);
+  const [physioAge, setPhysioAge] = useState<number>(38);
+  const [physioRestingHr, setPhysioRestingHr] = useState<number>(70);
 
   const pedsCalcOutput = useMemo(
     () =>
@@ -363,6 +403,66 @@ export function SpecialtyClinicalAiStudio({
         hasContrastAllergyHistory: radCalcAllergy,
       }),
     [radCalcCreatinine, radCalcAge, radCalcFemale, radCalcMetformin, radCalcAllergy],
+  );
+
+  const entCalcOutput = useMemo(
+    () =>
+      evaluateEntCentorAndAudiometry({
+        ageYears: entAge,
+        hasTonsillarExudate: entExudate,
+        hasTenderAnteriorCervicalNodes: entNodes,
+        hasFeverOver38: entFever,
+        absenceOfCough: entNoCough,
+        pta500HzDb: entPta500,
+        pta1000HzDb: entPta1000,
+        pta2000HzDb: entPta2000,
+        pta4000HzDb: entPta4000,
+      }),
+    [
+      entAge,
+      entExudate,
+      entNodes,
+      entFever,
+      entNoCough,
+      entPta500,
+      entPta1000,
+      entPta2000,
+      entPta4000,
+    ],
+  );
+
+  const dermCalcOutput = useMemo(
+    () =>
+      evaluateDermLaserAndIsotretinoin({
+        fitzpatrickType: dermFitz,
+        isTannedOrRecentSun: dermTanned,
+        weightKg: dermWeight,
+        dailyDoseMg: dermDailyMg,
+        completedDays: dermDays,
+      }),
+    [dermFitz, dermTanned, dermWeight, dermDailyMg, dermDays],
+  );
+
+  const physioCalcOutput = useMemo(
+    () =>
+      evaluatePhysioRehabRecovery({
+        activeRomDeg: physioActiveRom,
+        normalTargetRomDeg: physioTargetRom,
+        vasPainInitial: physioVasInit,
+        vasPainCurrent: physioVasCurr,
+        mmtStrengthGrade: physioMmt,
+        patientAgeYears: physioAge,
+        restingHrBpm: physioRestingHr,
+      }),
+    [
+      physioActiveRom,
+      physioTargetRom,
+      physioVasInit,
+      physioVasCurr,
+      physioMmt,
+      physioAge,
+      physioRestingHr,
+    ],
   );
 
   // Sync external deep-link props
@@ -489,6 +589,7 @@ export function SpecialtyClinicalAiStudio({
     );
     setQtcInput(preset.numericContext?.qtcMs ? String(preset.numericContext.qtcMs) : '');
     setApprovedConfirmation(null);
+    setDispatchedSummary(null);
   };
 
   const applySpecialtyDefaults = (nextCode: MedicalSpecialtyCode) => {
@@ -502,6 +603,7 @@ export function SpecialtyClinicalAiStudio({
     setActiveRoiIndex(null);
     setDiagnosisRxResult(null);
     setApprovedConfirmation(null);
+    setDispatchedSummary(null);
     if (nextProfile.clinicalPresets[0]) {
       applyPresetToForm(nextProfile.clinicalPresets[0]);
     }
@@ -710,6 +812,7 @@ export function SpecialtyClinicalAiStudio({
 
     setRunningDiagnosisRx(true);
     setApprovedConfirmation(null);
+    setDispatchedSummary(null);
     try {
       const numericContext: Record<string, unknown> = {
         isPregnant: isPregnantInput,
@@ -937,6 +1040,94 @@ export function SpecialtyClinicalAiStudio({
         : `Clinical Diagnosis & Prescription — ${specialtyMeta?.nameEn ?? ''}`,
       lines,
     );
+  };
+
+  const handleDispatchRecommendedInvestigations = async () => {
+    if (!canWriteEmr || !selectedPatientId || !diagnosisRxResult) return;
+    const items = diagnosisRxResult.clinicalPlan.recommendedInvestigations;
+    if (!items || items.length === 0) return;
+
+    setDispatchingOrders(true);
+    try {
+      const res = await apiFetch<{
+        totalDispatched: number;
+        createdLabOrders: Array<{ id: number }>;
+        createdRadiologyOrders: Array<{ id: number }>;
+      }>('/api/ai-engine/specialty-suite/order-investigations', {
+        method: 'POST',
+        body: JSON.stringify({
+          patientId: selectedPatientId,
+          doctorId: selectedDoctorId || null,
+          specialtyCode: selectedSpecialty,
+          investigations: items,
+          priority: diagnosisRxResult.clinicalPlan.redFlags.length > 0 ? 'URGENT' : 'NORMAL',
+          clinicalNotes: `التشخيص المرتبط: ${editableDiagnosisText || diagnosisRxResult.clinicalPlan.primaryDiagnosis.diagnosisText}`,
+        }),
+      });
+
+      setDispatchedSummary({
+        labCount: res.createdLabOrders.length,
+        radCount: res.createdRadiologyOrders.length,
+      });
+      onNotify(
+        isAr
+          ? `تم إرسال ${res.createdLabOrders.length} طلب تحليل و${res.createdRadiologyOrders.length} طلب أشعة إلى قسم المختبر والأشعة بنجاح.`
+          : `Dispatched ${res.createdLabOrders.length} lab orders and ${res.createdRadiologyOrders.length} radiology orders.`,
+      );
+      onDataChanged?.();
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'تعذر إرسال طلبات التحاليل والأشعة للمختبر.',
+        'error',
+      );
+    } finally {
+      setDispatchingOrders(false);
+    }
+  };
+
+  const handleOpenPrescriptionWhatsApp = () => {
+    const pat = patients.find((p) => p.id === selectedPatientId);
+    const doc = doctors.find((d) => d.id === selectedDoctorId);
+    const chosenMeds = editableMedRows.filter(
+      (r) => r.selectedForRx && r.drugName.trim().length >= 2,
+    );
+
+    const medLines =
+      chosenMeds.length > 0
+        ? chosenMeds.map(
+            (m, idx) =>
+              `${idx + 1}. ${m.drugName} — ${m.dosage} · ${m.frequency} · لمدة ${m.duration} (${m.route})${
+                m.customInstructions ? `\n   • تعليمات: ${m.customInstructions}` : ''
+              }`,
+          )
+        : ['• خطة علاجية ومتابعة غير دوائية حسب إرشادات الطبيب'];
+
+    const message = [
+      `مرحباً ${pat?.fullName ?? 'عزيزي المراجع'}،`,
+      `ملخص الزيارة والروشتة الطبية من عيادة ${specialtyMeta?.nameAr ?? 'التخصص الطبي'} (HAKEEM AI):`,
+      doc ? `الطبيب المعالج: ${doc.fullName}` : '',
+      `التشخيص الطبي: ${editableDiagnosisText}${editableIcd10 ? ` (${editableIcd10})` : ''}`,
+      approvedConfirmation?.prescriptionId
+        ? `رقم الروشتة المعتمدة: #${approvedConfirmation.prescriptionId}`
+        : '',
+      '',
+      'الأدوية والجرعات الموصوفة:',
+      ...medLines,
+      '',
+      editablePlanText ? `تعليمات المتابعة: ${editablePlanText}` : '',
+      'مع تمنياتنا لكم بالشفاء العاجل.',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    setWhatsAppPayload({
+      title: isAr
+        ? 'إرسال الروشتة والتعليمات العلاجية عبر واتساب'
+        : 'Send Prescription & Care Plan via WhatsApp',
+      recipientName: pat?.fullName ?? `#${selectedPatientId}`,
+      phone: pat?.phone ?? '',
+      message,
+    });
   };
 
   return (
@@ -1802,29 +1993,64 @@ export function SpecialtyClinicalAiStudio({
               </div>
 
               {diagnosisRxResult && (
-                <button
-                  type="button"
-                  onClick={handlePrintDiagnosisAndPrescription}
-                  className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>{isAr ? 'طباعة التشخيص والروشتة' : 'Print Diagnosis & Rx'}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleOpenPrescriptionWhatsApp}
+                    className="h-9 px-3 rounded-lg border border-emerald-300 dark:border-emerald-800 text-[#16A34A] dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'إرسال الروشتة عبر واتساب' : 'WhatsApp Rx'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrintDiagnosisAndPrescription}
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'طباعة التشخيص والروشتة' : 'Print Diagnosis & Rx'}</span>
+                  </button>
+                </div>
               )}
             </div>
 
             {approvedConfirmation && (
               <div
                 role="status"
-                className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 space-y-1"
+                className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 space-y-2.5"
               >
-                <div className="font-bold flex items-center gap-2 text-sm">
-                  <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
-                  <span>
-                    {isAr
-                      ? 'تم اعتماد الطبيب وحفظ السجل السريري والروشتة بنجاح'
-                      : 'Physician Approved & Synced to Unified EMR'}
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold flex items-center gap-2 text-sm">
+                    <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
+                    <span>
+                      {isAr
+                        ? 'تم اعتماد الطبيب وحفظ السجل السريري والروشتة بنجاح'
+                        : 'Physician Approved & Synced to Unified EMR'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handlePrintDiagnosisAndPrescription}
+                      className="h-8 px-3 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-emerald-900 dark:text-emerald-200 font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>
+                        {isAr ? 'طباعة الروشتة والتقرير المعتمد' : 'Print Official Rx'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleOpenPrescriptionWhatsApp}
+                      className="h-8 px-3 rounded-lg bg-[#22A06B] hover:bg-emerald-700 text-white font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>
+                        {isAr ? 'إرسال الروشتة والتعليمات عبر واتساب' : 'Send via WhatsApp'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
                 <p className="font-mono tabular-nums">
                   {isAr
@@ -2019,20 +2245,53 @@ export function SpecialtyClinicalAiStudio({
                   )}
 
                   {diagnosisRxResult.clinicalPlan.recommendedInvestigations.length > 0 && (
-                    <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 space-y-1.5">
-                      <div className="font-bold text-[#173D5A] dark:text-white flex items-center gap-1.5">
-                        <ClipboardCheck className="w-3.5 h-3.5 text-[#4DB7BD] shrink-0" />
-                        <span>
-                          {isAr
-                            ? 'التحاليل والفحوصات الاستكمالية المقترحة'
-                            : 'Recommended Labs & Imaging'}
-                        </span>
+                    <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-bold text-[#173D5A] dark:text-white flex items-center gap-1.5">
+                          <ClipboardCheck className="w-3.5 h-3.5 text-[#4DB7BD] shrink-0" />
+                          <span>
+                            {isAr
+                              ? 'التحاليل والفحوصات الاستكمالية المقترحة'
+                              : 'Recommended Labs & Imaging'}
+                          </span>
+                        </div>
+
+                        {canWriteEmr && (
+                          <button
+                            type="button"
+                            disabled={dispatchingOrders || Boolean(dispatchedSummary)}
+                            onClick={() => void handleDispatchRecommendedInvestigations()}
+                            className="h-7 px-2.5 rounded-lg bg-[#173D5A] hover:bg-[#102B40] text-white font-semibold inline-flex items-center gap-1 disabled:opacity-55 whitespace-nowrap"
+                          >
+                            <Send className="w-3 h-3 text-[#4DB7BD]" />
+                            <span>
+                              {dispatchingOrders
+                                ? isAr
+                                  ? 'جاري الإرسال...'
+                                  : 'Sending...'
+                                : dispatchedSummary
+                                ? isAr
+                                  ? 'تم الإرسال للمختبر والأشعة'
+                                  : 'Dispatched'
+                                : isAr
+                                ? 'إرسال الفحوصات والأشعة للمختبر'
+                                : 'Order All in Lab/Rad'}
+                            </span>
+                          </button>
+                        )}
                       </div>
                       <ul className="space-y-1 text-slate-700 dark:text-slate-300">
                         {diagnosisRxResult.clinicalPlan.recommendedInvestigations.map((inv, i) => (
                           <li key={i}>• {inv}</li>
                         ))}
                       </ul>
+                      {dispatchedSummary && (
+                        <div className="text-[#16A34A] dark:text-emerald-300 font-semibold pt-1 border-t border-slate-100 dark:border-slate-800 font-mono tabular-nums">
+                          {isAr
+                            ? `تم إنشاء ${dispatchedSummary.labCount} طلب تحليل مخبري و ${dispatchedSummary.radCount} طلب أشعة تشخيصية في قسم المختبر والأشعة.`
+                            : `Created ${dispatchedSummary.labCount} lab orders and ${dispatchedSummary.radCount} radiology orders.`}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2604,6 +2863,347 @@ export function SpecialtyClinicalAiStudio({
                 ))}
               </div>
             </section>
+
+            {/* 4. ENT Modified Centor / McIsaac & Pure-Tone Audiometry (PTA) Calculator */}
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3.5 text-xs">
+              <div>
+                <h3 className="text-sm font-bold text-[#173D5A] dark:text-white">
+                  {isAr
+                    ? 'حاسبة الأنف والأذن (Modified Centor وتخطيط السمع PTA)'
+                    : 'ENT Modified Centor & Audiometry PTA'}
+                </h3>
+                <p className="text-slate-500 dark:text-slate-400 mt-0.5">
+                  {isAr
+                    ? 'ترشيد المضادات لالتهاب اللوز العقدي وتصنيف درجة السمع WHO (500–4000 Hz)'
+                    : 'Strep pharyngitis antibiotic stewardship & WHO Pure-Tone Average'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-5 gap-1.5">
+                <div>
+                  <label htmlFor="ent-age" className="block font-semibold mb-1">
+                    {isAr ? 'العمر' : 'Age'}
+                  </label>
+                  <input
+                    id="ent-age"
+                    type="number"
+                    value={entAge}
+                    onChange={(e) => setEntAge(Number(e.target.value))}
+                    className="w-full h-8 px-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ent-500" className="block font-semibold mb-1">
+                    500Hz
+                  </label>
+                  <input
+                    id="ent-500"
+                    type="number"
+                    value={entPta500}
+                    onChange={(e) => setEntPta500(Number(e.target.value))}
+                    className="w-full h-8 px-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ent-1000" className="block font-semibold mb-1">
+                    1kHz
+                  </label>
+                  <input
+                    id="ent-1000"
+                    type="number"
+                    value={entPta1000}
+                    onChange={(e) => setEntPta1000(Number(e.target.value))}
+                    className="w-full h-8 px-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ent-2000" className="block font-semibold mb-1">
+                    2kHz
+                  </label>
+                  <input
+                    id="ent-2000"
+                    type="number"
+                    value={entPta2000}
+                    onChange={(e) => setEntPta2000(Number(e.target.value))}
+                    className="w-full h-8 px-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ent-4000" className="block font-semibold mb-1">
+                    4kHz
+                  </label>
+                  <input
+                    id="ent-4000"
+                    type="number"
+                    value={entPta4000}
+                    onChange={(e) => setEntPta4000(Number(e.target.value))}
+                    className="w-full h-8 px-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={entExudate}
+                    onChange={(e) => setEntExudate(e.target.checked)}
+                  />
+                  <span>{isAr ? 'إفرازات صديدية باللوز' : 'Tonsillar Exudate'}</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={entNodes}
+                    onChange={(e) => setEntNodes(e.target.checked)}
+                  />
+                  <span>{isAr ? 'تضخم عقد عنقية مؤلمة' : 'Tender Nodes'}</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={entFever}
+                    onChange={(e) => setEntFever(e.target.checked)}
+                  />
+                  <span>{isAr ? 'حرارة > 38°C' : 'Fever > 38°C'}</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={entNoCough}
+                    onChange={(e) => setEntNoCough(e.target.checked)}
+                  />
+                  <span>{isAr ? 'غياب السعال' : 'No Cough'}</span>
+                </label>
+              </div>
+
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+                <div className="font-mono tabular-nums font-bold text-[#173D5A] dark:text-[#4DB7BD]">
+                  Centor: {entCalcOutput.modifiedCentorScore}/5 · PTA: {entCalcOutput.ptaAverageDbHl} dB HL
+                </div>
+                <div className="text-slate-700 dark:text-slate-300">
+                  • {entCalcOutput.strepAntibioticGuidanceAr}
+                </div>
+                <div className="text-slate-700 dark:text-slate-300">
+                  • {entCalcOutput.hearingClassificationAr}
+                </div>
+              </div>
+            </section>
+
+            {/* 5. Dermatology & Cosmetic Fitzpatrick Laser Safety + Isotretinoin Cumulative Target */}
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3.5 text-xs">
+              <div>
+                <h3 className="text-sm font-bold text-[#173D5A] dark:text-white">
+                  {isAr
+                    ? 'حاسبة الجلدية والتجميل (طول موجة الليزر وجرعة Isotretinoin)'
+                    : 'Derm & Cosmetic Laser + Isotretinoin Target'}
+                </h3>
+                <p className="text-slate-500 dark:text-slate-400 mt-0.5">
+                  {isAr
+                    ? 'اختيار ليزر آمن حسب Fitzpatrick I–VI وحساب الجرعة التراكمية 120–150 mg/kg'
+                    : 'Fitzpatrick I–VI PIH guardrail & Isotretinoin 120–150 mg/kg duration'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label htmlFor="derm-fitz" className="block font-semibold mb-1">
+                    {isAr ? 'نمط البشرة Fitzpatrick' : 'Fitzpatrick Type'}
+                  </label>
+                  <select
+                    id="derm-fitz"
+                    value={dermFitz}
+                    onChange={(e) =>
+                      setDermFitz(Number(e.target.value) as 1 | 2 | 3 | 4 | 5 | 6)
+                    }
+                    className="w-full h-9 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                  >
+                    <option value={1}>Type I (فاتحة جداً)</option>
+                    <option value={2}>Type II (فاتحة)</option>
+                    <option value={3}>Type III (حنطية فاتحة)</option>
+                    <option value={4}>Type IV (حنطية متوسطة)</option>
+                    <option value={5}>Type V (سمراء داكنة)</option>
+                    <option value={6}>Type VI (داكنة جداً)</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="derm-w" className="block font-semibold mb-1">
+                    {isAr ? 'الوزن (كجم)' : 'Weight (kg)'}
+                  </label>
+                  <input
+                    id="derm-w"
+                    type="number"
+                    value={dermWeight}
+                    onChange={(e) => setDermWeight(Number(e.target.value))}
+                    className="w-full h-9 px-2.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="derm-dose" className="block font-semibold mb-1">
+                    {isAr ? 'جرعة يومية (mg)' : 'Daily Dose (mg)'}
+                  </label>
+                  <input
+                    id="derm-dose"
+                    type="number"
+                    value={dermDailyMg}
+                    onChange={(e) => setDermDailyMg(Number(e.target.value))}
+                    className="w-full h-9 px-2.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="derm-days" className="block font-semibold mb-1">
+                    {isAr ? 'أيام مكتملة' : 'Completed Days'}
+                  </label>
+                  <input
+                    id="derm-days"
+                    type="number"
+                    value={dermDays}
+                    onChange={(e) => setDermDays(Number(e.target.value))}
+                    className="w-full h-9 px-2.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={dermTanned}
+                  onChange={(e) => setDermTanned(e.target.checked)}
+                />
+                <span>
+                  {isAr ? 'تعرض شمسي أو اسمرار حديث (Active Tan)' : 'Recent Sun Exposure / Tan'}
+                </span>
+              </label>
+
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+                <div className="font-semibold text-[#173D5A] dark:text-[#4DB7BD]">
+                  {dermCalcOutput.recommendedLaserWavelengthAr}
+                </div>
+                <div className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                  Isotretinoin: {dermCalcOutput.achievedCumulativeMg} /{' '}
+                  {dermCalcOutput.targetCumulativeMinMg}–{dermCalcOutput.targetCumulativeMaxMg} mg ·{' '}
+                  {isAr
+                    ? `متبقي ${dermCalcOutput.remainingDaysTo120MgKg} يوماً`
+                    : `${dermCalcOutput.remainingDaysTo120MgKg}d left`}
+                </div>
+                {dermCalcOutput.laserSafetyNotesAr.map((note, idx) => (
+                  <div key={idx} className="text-slate-600 dark:text-slate-400">
+                    • {note}
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* 6. Physiotherapy & Orthopedics Joint ROM Recovery & Karvonen Rehab Zone */}
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3.5 text-xs">
+              <div>
+                <h3 className="text-sm font-bold text-[#173D5A] dark:text-white">
+                  {isAr
+                    ? 'حاسبة العلاج الطبيعي والعظام (تعافي المدى الحركي ROM و Karvonen)'
+                    : 'Physio & Ortho Joint ROM & Rehab HR Zone'}
+                </h3>
+                <p className="text-slate-500 dark:text-slate-400 mt-0.5">
+                  {isAr
+                    ? 'قياس نسبة استعادة حركة المفصل وتحسن الألم VAS والقوة العضلية MMT 0–5'
+                    : 'Goniometric ROM recovery %, VAS pain delta, MMT 0–5 & Karvonen HR'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label htmlFor="phy-rom" className="block font-semibold mb-1">
+                    {isAr ? 'ROM الحالي°' : 'Active ROM°'}
+                  </label>
+                  <input
+                    id="phy-rom"
+                    type="number"
+                    value={physioActiveRom}
+                    onChange={(e) => setPhysioActiveRom(Number(e.target.value))}
+                    className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="phy-target" className="block font-semibold mb-1">
+                    {isAr ? 'الطبيعي°' : 'Target ROM°'}
+                  </label>
+                  <input
+                    id="phy-target"
+                    type="number"
+                    value={physioTargetRom}
+                    onChange={(e) => setPhysioTargetRom(Number(e.target.value))}
+                    className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="phy-mmt" className="block font-semibold mb-1">
+                    MMT (0–5)
+                  </label>
+                  <input
+                    id="phy-mmt"
+                    type="number"
+                    min={0}
+                    max={5}
+                    value={physioMmt}
+                    onChange={(e) => setPhysioMmt(Number(e.target.value))}
+                    className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="phy-vas0" className="block font-semibold mb-1">
+                    {isAr ? 'ألم أولي VAS' : 'Initial VAS'}
+                  </label>
+                  <input
+                    id="phy-vas0"
+                    type="number"
+                    min={0}
+                    max={10}
+                    value={physioVasInit}
+                    onChange={(e) => setPhysioVasInit(Number(e.target.value))}
+                    className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="phy-vas1" className="block font-semibold mb-1">
+                    {isAr ? 'ألم حالي VAS' : 'Current VAS'}
+                  </label>
+                  <input
+                    id="phy-vas1"
+                    type="number"
+                    min={0}
+                    max={10}
+                    value={physioVasCurr}
+                    onChange={(e) => setPhysioVasCurr(Number(e.target.value))}
+                    className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="phy-rhr" className="block font-semibold mb-1">
+                    {isAr ? 'نبض الراحة' : 'Resting HR'}
+                  </label>
+                  <input
+                    id="phy-rhr"
+                    type="number"
+                    value={physioRestingHr}
+                    onChange={(e) => setPhysioRestingHr(Number(e.target.value))}
+                    className="w-full h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+                <div className="font-mono tabular-nums font-bold text-[#173D5A] dark:text-[#4DB7BD]">
+                  ROM Recovery: {physioCalcOutput.romRecoveryPercent}% (عجز {physioCalcOutput.romDeficitDeg}°) · تحسن VAS:{' '}
+                  {physioCalcOutput.vasImprovementDelta >= 0 ? `+${physioCalcOutput.vasImprovementDelta}` : physioCalcOutput.vasImprovementDelta}
+                </div>
+                <div className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                  {isAr ? 'نطاق نبض التأهيل الهوائي:' : 'Karvonen Aerobic HR:'}{' '}
+                  {physioCalcOutput.aerobicTargetHrMinBpm}–{physioCalcOutput.aerobicTargetHrMaxBpm} bpm
+                </div>
+                <div className="text-slate-600 dark:text-slate-400">
+                  • {physioCalcOutput.functionalPhaseAr}
+                </div>
+              </div>
+            </section>
           </div>
 
           {/* Existing Comprehensive Quantitative Workbenches (Internal Med, Cardiology, Ophthalmology, Ortho, Derm & Manual Rx Guard) */}
@@ -2619,6 +3219,11 @@ export function SpecialtyClinicalAiStudio({
           />
         </div>
       )}
+
+      <WhatsAppShareModal
+        payload={whatsAppPayload}
+        onClose={() => setWhatsAppPayload(null)}
+      />
     </div>
   );
 }

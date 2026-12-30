@@ -2667,20 +2667,54 @@ export function MultiSpecialtyWorkspaceView({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => onOpenAiCenter('specialty_workbench', activeSpecialtyMeta.code)}
+                    onClick={() =>
+                      onOpenAiCenter(
+                        'specialty_studio',
+                        activeSpecialtyMeta.code,
+                        undefined,
+                        'IMAGING_READER',
+                      )
+                    }
                     className="h-8 px-3 rounded-lg bg-[#173D5A] text-white text-xs font-semibold hover:bg-[#102B40] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
                   >
-                    <FlaskConical className="w-3.5 h-3.5" />
+                    <ScanLine className="w-3.5 h-3.5 text-[#4DB7BD]" />
                     <span>
-                      {isAr ? 'تشغيل الحاسبات السريرية للتخصص' : 'Launch Specialty Workbench'}
+                      {isAr ? 'استوديو قراءة الأشعة AI' : 'AI Scan Reader Studio'}
                     </span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => onOpenAiCenter('specialty_copilot', activeSpecialtyMeta.code)}
-                    className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                    onClick={() =>
+                      onOpenAiCenter(
+                        'specialty_studio',
+                        activeSpecialtyMeta.code,
+                        undefined,
+                        'DIAGNOSIS_RX',
+                      )
+                    }
+                    className="h-8 px-3 rounded-lg bg-[#22A06B] text-white text-xs font-semibold hover:bg-emerald-700 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
                   >
-                    {isAr ? 'المساعد المفسر (Copilot)' : 'Specialty Copilot'}
+                    <Pill className="w-3.5 h-3.5" />
+                    <span>
+                      {isAr ? 'التشخيص واقتراح الأدوية AI' : 'AI Diagnosis & Rx'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenAiCenter(
+                        'specialty_studio',
+                        activeSpecialtyMeta.code,
+                        undefined,
+                        'CALCULATORS',
+                      )
+                    }
+                    className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <FlaskConical className="w-3.5 h-3.5 text-[#4DB7BD]" />
+                    <span>
+                      {isAr ? 'الحاسبات السريرية للتخصص' : 'Specialty Calculators'}
+                    </span>
                   </button>
                 </div>
               )}

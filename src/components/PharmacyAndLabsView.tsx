@@ -1,5 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, FlaskConical, PackagePlus, Pill, Plus, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FlaskConical,
+  PackagePlus,
+  Pill,
+  Plus,
+  ScanLine,
+  ShieldAlert,
+  Stethoscope,
+  X,
+} from 'lucide-react';
 import { apiFetch } from '../lib/firebase';
 import { formatLabStatusAr } from '../utils/clinicalLogic';
 import { formatMoney } from '../utils/exportHelpers';
@@ -9,7 +20,46 @@ interface PharmacyAndLabsViewProps {
   currency: string;
   canWritePharmacy: boolean;
   canWriteLabs: boolean;
+  canUseAi?: boolean;
+  onOpenSpecialtyImagingAi?: (patientId: number) => void;
   onNotify: (msg: string, type?: 'success' | 'error') => void;
+}
+
+interface PharmacistAiCheckResponse {
+  prescriptionId: number;
+  dispenseClearance:
+    | 'CLEARED_TO_DISPENSE'
+    | 'CAUTION_COUNSELING_REQUIRED'
+    | 'HOLD_CONTACT_PRESCRIBER';
+  hasCriticalContraindication: boolean;
+  pharmacistAiReview: {
+    overallSummary: string;
+    interactionWarnings: string[];
+    patientCounselingTips: string[];
+  };
+}
+
+interface LabOrRadAiInterpretationResponse {
+  orderType: 'LAB' | 'RADIOLOGY';
+  orderId: number | null;
+  patientId: number | null;
+  title: string;
+  interpretation: {
+    clinicalSummary: string;
+    isCriticalOrAbnormal: boolean;
+    keyFindings: Array<{
+      parameter: string;
+      status: 'NORMAL' | 'HIGH' | 'LOW' | 'CRITICAL';
+      clinicalMeaning: string;
+    }>;
+    suggestedFollowUpDiagnosis: {
+      diagnosisText: string;
+      icd10Code: string;
+    };
+    medicationAdjustmentAlerts: string[];
+    recommendedNextActions: string[];
+    uncertaintyDisclaimer: string;
+  };
 }
 
 export function PharmacyAndLabsView({
@@ -17,6 +67,8 @@ export function PharmacyAndLabsView({
   currency,
   canWritePharmacy,
   canWriteLabs,
+  canUseAi = true,
+  onOpenSpecialtyImagingAi,
   onNotify,
 }: PharmacyAndLabsViewProps) {
   const [tab, setTab] = useState<'pharmacy' | 'prescriptions' | 'labs'>(
@@ -66,10 +118,23 @@ export function PharmacyAndLabsView({
     id: number;
     type: 'LAB' | 'RADIOLOGY';
     title: string;
+    patientId?: number;
   } | null>(null);
   const [resultText, setResultText] = useState('');
   const [resultStatus, setResultStatus] = useState('COMPLETED');
   const [isAbnormal, setIsAbnormal] = useState(false);
+
+  // Pharmacist AI Safety Check & Lab/Radiology AI Interpretation States
+  const [checkingRxId, setCheckingRxId] = useState<number | null>(null);
+  const [rxSafetyChecks, setRxSafetyChecks] = useState<Record<number, PharmacistAiCheckResponse>>(
+    {},
+  );
+  const [interpretingKey, setInterpretingKey] = useState<string | null>(null);
+  const [orderInterpretations, setOrderInterpretations] = useState<
+    Record<string, LabOrRadAiInterpretationResponse>
+  >({});
+  const [modalInterpretation, setModalInterpretation] =
+    useState<LabOrRadAiInterpretationResponse | null>(null);
 
   const loadAll = async () => {
     setLoading(true);
@@ -181,9 +246,76 @@ export function PharmacyAndLabsView({
       onNotify('تم حفظ نتيجة الفحص وربطها بملف المريض.');
       setResultModalOrder(null);
       setResultText('');
+      setModalInterpretation(null);
       loadAll();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'تعذر حفظ النتيجة.', 'error');
+    }
+  };
+
+  const handleRunPharmacistRxCheck = async (rxId: number) => {
+    setCheckingRxId(rxId);
+    try {
+      const res = await apiFetch<PharmacistAiCheckResponse>(
+        '/api/ai-engine/specialty-suite/pharmacist-rx-check',
+        {
+          method: 'POST',
+          body: JSON.stringify({ prescriptionId: rxId, language: 'ar' }),
+        },
+      );
+      setRxSafetyChecks((prev) => ({ ...prev, [rxId]: res }));
+      onNotify('اكتمل فحص سلامة وتداخلات الوصفة بالذكاء الاصطناعي.');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'تعذر فحص الوصفة بالذكاء الاصطناعي.',
+        'error',
+      );
+    } finally {
+      setCheckingRxId(null);
+    }
+  };
+
+  const handleInterpretLabOrRad = async (params: {
+    key: string;
+    orderType: 'LAB' | 'RADIOLOGY';
+    orderId: number;
+    patientId?: number;
+    title: string;
+    rawText?: string;
+    inModal?: boolean;
+  }) => {
+    setInterpretingKey(params.key);
+    try {
+      const res = await apiFetch<LabOrRadAiInterpretationResponse>(
+        '/api/ai-engine/specialty-suite/interpret-lab-or-rad',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            orderType: params.orderType,
+            orderId: params.orderId,
+            patientId: params.patientId ?? null,
+            testOrStudyTitle: params.title,
+            rawResultOrReportText: params.rawText,
+            language: 'ar',
+          }),
+        },
+      );
+      if (params.inModal) {
+        setModalInterpretation(res);
+        if (res.interpretation.isCriticalOrAbnormal) {
+          setIsAbnormal(true);
+        }
+      } else {
+        setOrderInterpretations((prev) => ({ ...prev, [params.key]: res }));
+      }
+      onNotify('تم توليد التفسير السريري واقتراح المتابعة بالذكاء الاصطناعي.');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'تعذر تفسير نتيجة الفحص بالذكاء الاصطناعي.',
+        'error',
+      );
+    } finally {
+      setInterpretingKey(null);
     }
   };
 
@@ -430,48 +562,125 @@ export function PharmacyAndLabsView({
                   لا توجد وصفات طبية صادرة بانتظار الصرف حالياً.
                 </div>
               ) : (
-                prescriptions.map((rx) => (
-                  <div
-                    key={rx.id}
-                    className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-bold text-[#173D5A] dark:text-white">
-                          وصفة <span className="bidi-ltr font-mono">#{rx.id}</span> — {rx.patientName} (
-                          <span className="bidi-ltr font-mono">{rx.patientMrn}</span>)
-                        </h3>
-                        <p className="text-xs text-slate-500">الطبيب: {rx.doctorName}</p>
+                prescriptions.map((rx) => {
+                  const safetyCheck = rxSafetyChecks[rx.id];
+                  const isCheckingThis = checkingRxId === rx.id;
+                  return (
+                    <div
+                      key={rx.id}
+                      className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm font-bold text-[#173D5A] dark:text-white">
+                            وصفة <span className="bidi-ltr font-mono">#{rx.id}</span> — {rx.patientName} (
+                            <span className="bidi-ltr font-mono">{rx.patientMrn}</span>)
+                          </h3>
+                          <p className="text-xs text-slate-500">الطبيب: {rx.doctorName}</p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {canUseAi && (
+                            <button
+                              type="button"
+                              disabled={isCheckingThis}
+                              onClick={() => void handleRunPharmacistRxCheck(rx.id)}
+                              className="min-h-10 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-[#173D5A] dark:text-[#4DB7BD] hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 disabled:opacity-55 whitespace-nowrap"
+                            >
+                              <Stethoscope className="w-3.5 h-3.5 text-[#4DB7BD]" />
+                              <span>
+                                {isCheckingThis
+                                  ? 'جاري فحص التداخلات AI...'
+                                  : 'فحص سلامة وتداخلات الوصفة AI'}
+                              </span>
+                            </button>
+                          )}
+
+                          {rx.status === 'DISPENSED' ? (
+                            <span className="text-xs font-semibold text-[#22A06B] inline-flex items-center gap-1">
+                              <CheckCircle2 className="w-4 h-4" />
+                              تم الصرف من الصيدلية
+                            </span>
+                          ) : (
+                            canWritePharmacy && (
+                              <button
+                                type="button"
+                                onClick={() => handleDispenseRx(rx.id)}
+                                className="min-h-10 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-[#22A06B] text-white whitespace-nowrap"
+                              >
+                                صرف الوصفة وخصم المخزون
+                              </button>
+                            )
+                          )}
+                        </div>
                       </div>
-                      {rx.status === 'DISPENSED' ? (
-                        <span className="text-xs font-semibold text-[#22A06B] inline-flex items-center gap-1">
-                          <CheckCircle2 className="w-4 h-4" />
-                          تم الصرف من الصيدلية
-                        </span>
-                      ) : (
-                        canWritePharmacy && (
-                          <button
-                            type="button"
-                            onClick={() => handleDispenseRx(rx.id)}
-                            className="min-h-10 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-[#22A06B] text-white"
-                          >
-                            صرف الوصفة وخصم المخزون
-                          </button>
-                        )
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                        {rx.items.map((it: any) => (
+                          <div key={it.id} className="py-1.5 flex flex-wrap justify-between gap-2">
+                            <span className="font-medium">{it.medicationName}</span>
+                            <span className="text-slate-500">
+                              {it.dosage} · {it.frequency} · {it.duration}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {safetyCheck && (
+                        <div
+                          className={`p-3.5 rounded-xl border text-xs space-y-2 ${
+                            safetyCheck.dispenseClearance === 'HOLD_CONTACT_PRESCRIBER'
+                              ? 'border-red-300 dark:border-red-900 bg-red-50/50 dark:bg-red-950/30'
+                              : safetyCheck.dispenseClearance === 'CAUTION_COUNSELING_REQUIRED'
+                              ? 'border-amber-300 dark:border-amber-800 bg-amber-50/40 dark:bg-amber-950/25'
+                              : 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/40 dark:bg-emerald-950/25'
+                          }`}
+                        >
+                          <div className="font-bold flex items-center gap-1.5">
+                            {safetyCheck.dispenseClearance === 'HOLD_CONTACT_PRESCRIBER' ? (
+                              <>
+                                <ShieldAlert className="w-4 h-4 text-[#DC2626] shrink-0" />
+                                <span className="text-[#DC2626]">
+                                  تنبيه صيدلاني حرج — يوصى بمراجعة الطبيب الواصف قبل الصرف
+                                </span>
+                              </>
+                            ) : safetyCheck.dispenseClearance === 'CAUTION_COUNSELING_REQUIRED' ? (
+                              <>
+                                <AlertTriangle className="w-4 h-4 text-[#D97706] shrink-0" />
+                                <span className="text-[#D97706]">
+                                  مسموح بالصرف مع تنبيه وإرشاد صيدلاني للمريض
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
+                                <span className="text-[#16A34A]">
+                                  آمنة للصرف — لا توجد تعارضات دوائية أو حساسية مسجلة
+                                </span>
+                              </>
+                            )}
+                          </div>
+                          <p className="text-slate-800 dark:text-slate-200">
+                            {safetyCheck.pharmacistAiReview.overallSummary}
+                          </p>
+                          {safetyCheck.pharmacistAiReview.interactionWarnings.length > 0 && (
+                            <ul className="space-y-0.5 text-red-800 dark:text-red-300 font-medium">
+                              {safetyCheck.pharmacistAiReview.interactionWarnings.map((w, idx) => (
+                                <li key={idx}>• {w}</li>
+                              ))}
+                            </ul>
+                          )}
+                          {safetyCheck.pharmacistAiReview.patientCounselingTips.length > 0 && (
+                            <div className="pt-1 border-t border-slate-200/70 dark:border-slate-800 text-slate-700 dark:text-slate-300 space-y-0.5">
+                              <div className="font-semibold">إرشادات الاستخدام للمريض:</div>
+                              {safetyCheck.pharmacistAiReview.patientCounselingTips.map((tip, idx) => (
+                                <div key={idx}>• {tip}</div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
-                    <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                      {rx.items.map((it: any) => (
-                        <div key={it.id} className="py-1.5 flex flex-wrap justify-between gap-2">
-                          <span className="font-medium">{it.medicationName}</span>
-                          <span className="text-slate-500">
-                            {it.dosage} · {it.frequency} · {it.duration}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}
@@ -487,42 +696,106 @@ export function PharmacyAndLabsView({
                   <p className="text-xs text-slate-500 py-6 text-center">لا توجد طلبات تحاليل مسجلة حالياً.</p>
                 ) : (
                   <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                    {labOrders.map((l) => (
-                      <div key={l.id} className="py-3 space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-slate-900 dark:text-white">{l.testName}</span>
-                          <span
-                            className={`font-semibold shrink-0 ${
-                              l.status === 'COMPLETED' || l.status === 'REVIEWED'
-                                ? 'text-[#22A06B]'
-                                : 'text-[#4DB7BD]'
-                            }`}
-                          >
-                            {formatLabStatusAr(l.status)}
-                          </span>
-                        </div>
-                        <div className="text-slate-500 dark:text-slate-400">
-                          المريض: {l.patientName} · الطبيب: {l.doctorName}
-                        </div>
-                        {l.results?.map((r: any) => (
-                          <div key={r.id} className="p-2 rounded bg-slate-50 dark:bg-slate-800 font-mono">
-                            النتيجة: {r.resultSummary}
+                    {labOrders.map((l) => {
+                      const interpKey = `LAB-${l.id}`;
+                      const interp = orderInterpretations[interpKey];
+                      const hasRecordedResults = Array.isArray(l.results) && l.results.length > 0;
+                      return (
+                        <div key={l.id} className="py-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-slate-900 dark:text-white">{l.testName}</span>
+                            <span
+                              className={`font-semibold shrink-0 ${
+                                l.status === 'COMPLETED' || l.status === 'REVIEWED'
+                                  ? 'text-[#22A06B]'
+                                  : 'text-[#4DB7BD]'
+                              }`}
+                            >
+                              {formatLabStatusAr(l.status)}
+                            </span>
                           </div>
-                        ))}
-                        {canWriteLabs && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setResultModalOrder({ id: l.id, type: 'LAB', title: l.testName });
-                              setResultStatus('COMPLETED');
-                            }}
-                            className="text-xs font-semibold text-[#173D5A] dark:text-[#4DB7BD] hover:underline"
-                          >
-                            رفع / تحديث النتيجة والحالة
-                          </button>
-                        )}
-                      </div>
-                    ))}
+                          <div className="text-slate-500 dark:text-slate-400">
+                            المريض: {l.patientName} · الطبيب: {l.doctorName}
+                          </div>
+                          {l.results?.map((r: any) => (
+                            <div key={r.id} className="p-2 rounded bg-slate-50 dark:bg-slate-800 font-mono">
+                              النتيجة: {r.resultSummary}
+                            </div>
+                          ))}
+
+                          <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                            {canWriteLabs && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setModalInterpretation(null);
+                                  setResultText(l.results?.[0]?.resultSummary ?? '');
+                                  setResultModalOrder({
+                                    id: l.id,
+                                    type: 'LAB',
+                                    title: l.testName,
+                                    patientId: l.patientId,
+                                  });
+                                  setResultStatus('COMPLETED');
+                                }}
+                                className="text-xs font-semibold text-[#173D5A] dark:text-[#4DB7BD] hover:underline"
+                              >
+                                رفع / تحديث النتيجة والحالة
+                              </button>
+                            )}
+
+                            {canUseAi && hasRecordedResults && (
+                              <button
+                                type="button"
+                                disabled={interpretingKey === interpKey}
+                                onClick={() =>
+                                  void handleInterpretLabOrRad({
+                                    key: interpKey,
+                                    orderType: 'LAB',
+                                    orderId: l.id,
+                                    patientId: l.patientId,
+                                    title: l.testName,
+                                  })
+                                }
+                                className="text-xs font-semibold text-[#16A34A] dark:text-emerald-400 hover:underline disabled:opacity-55"
+                              >
+                                {interpretingKey === interpKey
+                                  ? 'جاري تفسير النتيجة AI...'
+                                  : 'تفسير النتيجة بالذكاء الاصطناعي'}
+                              </button>
+                            )}
+                          </div>
+
+                          {interp && (
+                            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                              <div className="font-bold text-[#173D5A] dark:text-[#4DB7BD]">
+                                التفسير السريري للنتيجة AI:{' '}
+                                {interp.interpretation.isCriticalOrAbnormal ? (
+                                  <span className="text-[#DC2626]">(قيم غير طبيعية تحتاج متابعة)</span>
+                                ) : (
+                                  <span className="text-[#16A34A]">(ضمن الحدود المتوقعة)</span>
+                                )}
+                              </div>
+                              <p className="text-slate-800 dark:text-slate-200">
+                                {interp.interpretation.clinicalSummary}
+                              </p>
+                              {interp.interpretation.suggestedFollowUpDiagnosis.diagnosisText && (
+                                <div className="text-slate-600 dark:text-slate-300 font-mono tabular-nums">
+                                  الارتباط التشخيصي:{' '}
+                                  {interp.interpretation.suggestedFollowUpDiagnosis.diagnosisText} (
+                                  {interp.interpretation.suggestedFollowUpDiagnosis.icd10Code})
+                                </div>
+                              )}
+                              {interp.interpretation.recommendedNextActions.map((act, idx) => (
+                                <div key={idx} className="text-slate-700 dark:text-slate-300">
+                                  • {act}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -533,46 +806,104 @@ export function PharmacyAndLabsView({
                   <p className="text-xs text-slate-500 py-6 text-center">لا توجد طلبات أشعة تشخيصية حالياً.</p>
                 ) : (
                   <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                    {radOrders.map((r) => (
-                      <div key={r.id} className="py-3 space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-slate-900 dark:text-white">
-                            {r.modality} — {r.bodyRegion}
-                          </span>
-                          <span
-                            className={`font-semibold shrink-0 ${
-                              r.status === 'COMPLETED' || r.status === 'REVIEWED'
-                                ? 'text-[#22A06B]'
-                                : 'text-[#4DB7BD]'
-                            }`}
-                          >
-                            {formatLabStatusAr(r.status)}
-                          </span>
+                    {radOrders.map((r) => {
+                      const interpKey = `RAD-${r.id}`;
+                      const interp = orderInterpretations[interpKey];
+                      return (
+                        <div key={r.id} className="py-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-slate-900 dark:text-white">
+                              {r.modality} — {r.bodyRegion}
+                            </span>
+                            <span
+                              className={`font-semibold shrink-0 ${
+                                r.status === 'COMPLETED' || r.status === 'REVIEWED'
+                                  ? 'text-[#22A06B]'
+                                  : 'text-[#4DB7BD]'
+                              }`}
+                            >
+                              {formatLabStatusAr(r.status)}
+                            </span>
+                          </div>
+                          <div className="text-slate-500 dark:text-slate-400">
+                            المريض: {r.patientName} · الطبيب: {r.doctorName}
+                          </div>
+                          {r.reportText && (
+                            <div className="p-2 rounded bg-slate-50 dark:bg-slate-800">{r.reportText}</div>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                            {canWriteLabs && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setModalInterpretation(null);
+                                  setResultText(r.reportText ?? '');
+                                  setResultModalOrder({
+                                    id: r.id,
+                                    type: 'RADIOLOGY',
+                                    title: `${r.modality} - ${r.bodyRegion}`,
+                                    patientId: r.patientId,
+                                  });
+                                  setResultStatus('REVIEWED');
+                                }}
+                                className="text-xs font-semibold text-[#173D5A] dark:text-[#4DB7BD] hover:underline"
+                              >
+                                كتابة التقرير وتحديث الحالة
+                              </button>
+                            )}
+
+                            {canUseAi && r.reportText && (
+                              <button
+                                type="button"
+                                disabled={interpretingKey === interpKey}
+                                onClick={() =>
+                                  void handleInterpretLabOrRad({
+                                    key: interpKey,
+                                    orderType: 'RADIOLOGY',
+                                    orderId: r.id,
+                                    patientId: r.patientId,
+                                    title: `${r.modality} - ${r.bodyRegion}`,
+                                  })
+                                }
+                                className="text-xs font-semibold text-[#16A34A] dark:text-emerald-400 hover:underline disabled:opacity-55"
+                              >
+                                {interpretingKey === interpKey
+                                  ? 'جاري تحليل التقرير AI...'
+                                  : 'تفسير التقرير بالذكاء الاصطناعي'}
+                              </button>
+                            )}
+
+                            {canUseAi && onOpenSpecialtyImagingAi && r.patientId && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenSpecialtyImagingAi(r.patientId)}
+                                className="text-xs font-semibold text-[#173D5A] dark:text-white inline-flex items-center gap-1 hover:underline"
+                              >
+                                <ScanLine className="w-3.5 h-3.5 text-[#4DB7BD]" />
+                                <span>قراءة وفحص الأشعة AI</span>
+                              </button>
+                            )}
+                          </div>
+
+                          {interp && (
+                            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                              <div className="font-bold text-[#173D5A] dark:text-[#4DB7BD]">
+                                خلاصة التقرير الإشعاعي AI:
+                              </div>
+                              <p className="text-slate-800 dark:text-slate-200">
+                                {interp.interpretation.clinicalSummary}
+                              </p>
+                              {interp.interpretation.recommendedNextActions.map((act, idx) => (
+                                <div key={idx} className="text-slate-700 dark:text-slate-300">
+                                  • {act}
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                        <div className="text-slate-500 dark:text-slate-400">
-                          المريض: {r.patientName} · الطبيب: {r.doctorName}
-                        </div>
-                        {r.reportText && (
-                          <div className="p-2 rounded bg-slate-50 dark:bg-slate-800">{r.reportText}</div>
-                        )}
-                        {canWriteLabs && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setResultModalOrder({
-                                id: r.id,
-                                type: 'RADIOLOGY',
-                                title: `${r.modality} - ${r.bodyRegion}`,
-                              });
-                              setResultStatus('REVIEWED');
-                            }}
-                            className="text-xs font-semibold text-[#173D5A] dark:text-[#4DB7BD] hover:underline"
-                          >
-                            كتابة التقرير وتحديث الحالة
-                          </button>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -845,10 +1176,62 @@ export function PharmacyAndLabsView({
                   <span>تحتوي على قراءة خارج النطاق الطبيعي (تتطلب انتباه الطبيب)</span>
                 </label>
               )}
+
+              {canUseAi && (
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={
+                      interpretingKey === 'MODAL' || resultText.trim().length < 3
+                    }
+                    onClick={() =>
+                      void handleInterpretLabOrRad({
+                        key: 'MODAL',
+                        orderType: resultModalOrder.type,
+                        orderId: resultModalOrder.id,
+                        patientId: resultModalOrder.patientId,
+                        title: resultModalOrder.title,
+                        rawText: resultText.trim(),
+                        inModal: true,
+                      })
+                    }
+                    className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-[#173D5A] dark:text-[#4DB7BD] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Stethoscope className="w-3.5 h-3.5 text-[#4DB7BD]" />
+                    <span>
+                      {interpretingKey === 'MODAL'
+                        ? 'جاري التحليل بالذكاء الاصطناعي...'
+                        : 'تفسير فوري للنتيجة بالذكاء الاصطناعي'}
+                    </span>
+                  </button>
+
+                  {modalInterpretation && (
+                    <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+                      <div className="font-bold text-[#173D5A] dark:text-[#4DB7BD]">
+                        خلاصة التفسير السريري AI:
+                      </div>
+                      <p className="text-slate-800 dark:text-slate-200">
+                        {modalInterpretation.interpretation.clinicalSummary}
+                      </p>
+                      {modalInterpretation.interpretation.recommendedNextActions.map(
+                        (act, idx) => (
+                          <div key={idx} className="text-slate-600 dark:text-slate-300">
+                            • {act}
+                          </div>
+                        ),
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
-                  onClick={() => setResultModalOrder(null)}
+                  onClick={() => {
+                    setResultModalOrder(null);
+                    setModalInterpretation(null);
+                  }}
                   className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700"
                 >
                   إلغاء

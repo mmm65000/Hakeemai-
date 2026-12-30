@@ -382,7 +382,7 @@ export default function App() {
       setActiveSection('super_admin');
     } else if (launchDestination?.section === 'ai') {
       setAiLaunchConfig({
-        tab: launchDestination.dentalSubMode ? 'dental_smile' : 'specialty_workbench',
+        tab: launchDestination.dentalSubMode ? 'dental_smile' : 'specialty_studio',
         specialtyCode: launchDestination.specialtyCode,
         dentalSubMode: launchDestination.dentalSubMode,
       });
@@ -939,6 +939,19 @@ export default function App() {
                 currency={currency}
                 canWritePharmacy={can('pharmacy:write')}
                 canWriteLabs={can('labs:write')}
+                canUseAi={can('ai:use')}
+                onOpenSpecialtyImagingAi={
+                  can('emr:read') && can('ai:use')
+                    ? (patientId) => {
+                        setAiLaunchConfig({
+                          tab: 'specialty_studio',
+                          patientId,
+                          specialtyStudioMode: 'IMAGING_READER',
+                        });
+                        setActiveSection('ai');
+                      }
+                    : undefined
+                }
                 onNotify={showToast}
               />
             )}

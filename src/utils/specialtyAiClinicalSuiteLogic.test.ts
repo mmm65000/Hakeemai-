@@ -2,8 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SPECIALTY_AI_SUITE_PROFILES,
+  classifyInvestigationOrderType,
+  evaluateDermLaserAndIsotretinoin,
+  evaluateEntCentorAndAudiometry,
   evaluateObgynAntenatalMetrics,
   evaluatePediatricDosingAndGrowth,
+  evaluatePhysioRehabRecovery,
   evaluateRadiologyContrastSafety,
   evaluateSpecialtyMedicationSafety,
   getSpecialtyAiSuiteProfile,
@@ -175,3 +179,61 @@ test('extended pediatric, OBGYN, and radiology contrast calculators return accur
   assert.ok(rad.estimatedEgfr < 35);
   assert.equal(rad.contrastSafetyTier, 'CONTRAINDICATED_OR_NEPHROLOGY');
 });
+
+test('ENT Centor & Audiometry, Derm Laser & Isotretinoin, Physio Rehab, and Investigation Order Classifier work accurately', () => {
+  const ent = evaluateEntCentorAndAudiometry({
+    ageYears: 9,
+    hasTonsillarExudate: true,
+    hasTenderAnteriorCervicalNodes: true,
+    hasFeverOver38: true,
+    absenceOfCough: true,
+    pta500HzDb: 40,
+    pta1000HzDb: 45,
+    pta2000HzDb: 50,
+    pta4000HzDb: 55,
+  });
+  assert.equal(ent.modifiedCentorScore, 5);
+  assert.equal(ent.ptaAverageDbHl, 47.5);
+  assert.equal(ent.hearingGradeCode, 'MODERATE');
+
+  const derm = evaluateDermLaserAndIsotretinoin({
+    fitzpatrickType: 5,
+    isTannedOrRecentSun: false,
+    weightKg: 60,
+    dailyDoseMg: 40,
+    completedDays: 90,
+  });
+  assert.equal(derm.pihRiskLevel, 'HIGH');
+  assert.ok(derm.recommendedLaserWavelengthAr.includes('1064nm'));
+  assert.equal(derm.targetCumulativeMinMg, 7200);
+  assert.equal(derm.achievedCumulativeMg, 3600);
+  assert.equal(derm.remainingDaysTo120MgKg, 90);
+
+  const physio = evaluatePhysioRehabRecovery({
+    activeRomDeg: 120,
+    normalTargetRomDeg: 135,
+    vasPainInitial: 8,
+    vasPainCurrent: 2,
+    mmtStrengthGrade: 4,
+    patientAgeYears: 40,
+    restingHrBpm: 70,
+  });
+  assert.equal(physio.romRecoveryPercent, 89);
+  assert.equal(physio.romDeficitDeg, 15);
+  assert.equal(physio.vasImprovementDelta, 6);
+  assert.equal(physio.aerobicTargetHrMinBpm, 125);
+  assert.equal(physio.aerobicTargetHrMaxBpm, 147);
+
+  const radInv = classifyInvestigationOrderType('أشعة رنين مغناطيسي MRI على الركبة اليمنى');
+  assert.equal(radInv.orderType, 'RADIOLOGY');
+  if (radInv.orderType === 'RADIOLOGY') {
+    assert.ok(radInv.modality.includes('MRI'));
+  }
+
+  const labInv = classifyInvestigationOrderType('صورة دم كاملة CBC + CRP وسرعة ترسيب');
+  assert.equal(labInv.orderType, 'LAB');
+  if (labInv.orderType === 'LAB') {
+    assert.ok(labInv.testName.includes('CBC'));
+  }
+});
+

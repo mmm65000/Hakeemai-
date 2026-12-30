@@ -57,8 +57,11 @@ import { recordAuditLog } from '../services/auditService.ts';
 import { normalizeMedicalSpecialtyCode } from '../utils/specialtyIsolationLogic.ts';
 import {
   approveSpecialtyAiDraftToEmrAndPrescription,
+  dispatchRecommendedInvestigationsToOrders,
   executeAiSmileDesignAnalysis,
   executeImagingGovernanceOrAssist,
+  executeLabOrRadiologyAiInterpretation,
+  executePharmacistPrescriptionSafetyCheck,
   executeSpecialtyClinicalCopilot,
   executeSpecialtyDiagnosisAndPrescriptionAi,
   executeSpecialtyMedicalImagingAiReader,
@@ -2093,4 +2096,204 @@ imagingAndAiRouter.post(
     }
   },
 );
+
+const orderRecommendedInvestigationsSchema = z.object({
+  patientId: z.number().int().positive(),
+  doctorId: z.number().int().positive().nullable().optional(),
+  specialtyCode: z.string().trim().min(2).max(60),
+  investigations: z.array(z.string().trim().min(2).max(300)).min(1).max(12),
+  priority: z.enum(['NORMAL', 'URGENT']).default('NORMAL'),
+  clinicalNotes: z.string().trim().max(800).optional(),
+});
+
+imagingAndAiRouter.post(
+  '/ai-engine/specialty-suite/order-investigations',
+  requireAnyPermission(['emr:write', 'labs:write']),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const ctx = req.authContext!;
+      const parsed = orderRecommendedInvestigationsSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'بيانات طلب الفحوصات والأشعة الموصى بها غير صالحة.' });
+        return;
+      }
+
+      const specialtyCode = normalizeMedicalSpecialtyCode(parsed.data.specialtyCode);
+      if (!specialtyCode) {
+        res.status(400).json({ error: 'رمز التخصص الطبي غير معتمد.' });
+        return;
+      }
+
+      if (!(await isTenantSpecialtyEnabled(tenantId, specialtyCode))) {
+        res.status(403).json({
+          error: 'هذا التخصص غير مفعل في حساب عيادتك الحالي.',
+          code: 'SPECIALTY_NOT_ENABLED_FOR_TENANT',
+        });
+        return;
+      }
+
+      if (!(await verifyPatientInTenant(tenantId, parsed.data.patientId))) {
+        res.status(404).json({ error: 'ملف المريض غير موجود في هذه العيادة.' });
+        return;
+      }
+
+      let resolvedDoctorId = parsed.data.doctorId ?? null;
+      if (resolvedDoctorId) {
+        if (!(await verifyDoctorInTenant(tenantId, resolvedDoctorId))) {
+          res.status(404).json({ error: 'الطبيب المحدد غير موجود في هذه العيادة.' });
+          return;
+        }
+      } else {
+        const [linkedDoc] = await db
+          .select({ id: doctors.id })
+          .from(doctors)
+          .where(and(eq(doctors.tenantId, tenantId), eq(doctors.userId, ctx.userId)))
+          .limit(1);
+        if (linkedDoc) {
+          resolvedDoctorId = linkedDoc.id;
+        } else {
+          const [firstDoc] = await db
+            .select({ id: doctors.id })
+            .from(doctors)
+            .where(eq(doctors.tenantId, tenantId))
+            .limit(1);
+          resolvedDoctorId = firstDoc?.id ?? null;
+        }
+      }
+
+      if (!resolvedDoctorId) {
+        res.status(400).json({ error: 'يجب وجود طبيب مسجل بالعيادة لإصدار طلبات المختبر والأشعة.' });
+        return;
+      }
+
+      const dispatched = await dispatchRecommendedInvestigationsToOrders({
+        tenantId,
+        ctx,
+        patientId: parsed.data.patientId,
+        doctorId: resolvedDoctorId,
+        specialtyCode,
+        investigations: parsed.data.investigations,
+        priority: parsed.data.priority,
+        clinicalNotes: parsed.data.clinicalNotes,
+      });
+
+      await recordAuditLog({
+        tenantId,
+        userId: ctx.userId,
+        actorEmail: ctx.email,
+        action: 'SPECIALTY_AI_INVESTIGATIONS_DISPATCHED',
+        entityType: 'PATIENT',
+        entityId: parsed.data.patientId,
+        metadata: {
+          specialtyCode,
+          labCount: dispatched.createdLabOrders.length,
+          radiologyCount: dispatched.createdRadiologyOrders.length,
+        },
+        ipAddress: req.ip ?? null,
+      });
+
+      res.json(dispatched);
+    } catch (error) {
+      console.error('POST /api/ai-engine/specialty-suite/order-investigations error:', error);
+      res.status(500).json({
+        error:
+          error instanceof Error ? error.message : 'تعذر إرسال طلبات التحاليل والأشعة للمختبر.',
+      });
+    }
+  },
+);
+
+const interpretLabOrRadSchema = z.object({
+  orderType: z.enum(['LAB', 'RADIOLOGY']),
+  orderId: z.number().int().positive().nullable().optional(),
+  patientId: z.number().int().positive().nullable().optional(),
+  testOrStudyTitle: z.string().trim().max(240).optional(),
+  rawResultOrReportText: z.string().trim().max(3500).optional(),
+  language: z.enum(['ar', 'en']).default('ar'),
+});
+
+imagingAndAiRouter.post(
+  '/ai-engine/specialty-suite/interpret-lab-or-rad',
+  requireAnyPermission(['labs:read', 'emr:read']),
+  requirePermission('ai:use'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const ctx = req.authContext!;
+      const parsed = interpretLabOrRadSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'بيانات طلب تفسير النتيجة بالذكاء الاصطناعي غير صالحة.' });
+        return;
+      }
+
+      if (
+        parsed.data.patientId &&
+        !(await verifyPatientInTenant(tenantId, parsed.data.patientId))
+      ) {
+        res.status(404).json({ error: 'ملف المريض غير موجود في هذه العيادة.' });
+        return;
+      }
+
+      const interpreted = await executeLabOrRadiologyAiInterpretation({
+        tenantId,
+        ctx,
+        orderType: parsed.data.orderType,
+        orderId: parsed.data.orderId ?? null,
+        patientId: parsed.data.patientId ?? null,
+        testOrStudyTitle: parsed.data.testOrStudyTitle,
+        rawResultOrReportText: parsed.data.rawResultOrReportText,
+        language: parsed.data.language,
+        ipAddress: req.ip ?? null,
+      });
+
+      res.json(interpreted);
+    } catch (error) {
+      console.error('POST /api/ai-engine/specialty-suite/interpret-lab-or-rad error:', error);
+      const msg =
+        error instanceof Error ? error.message : 'تعذر تفسير نتيجة الفحص بالذكاء الاصطناعي.';
+      const status = msg.includes('يرجى إدخال') ? 400 : msg.includes('غير موجود') ? 404 : 500;
+      res.status(status).json({ error: msg });
+    }
+  },
+);
+
+const pharmacistRxCheckSchema = z.object({
+  prescriptionId: z.number().int().positive(),
+  language: z.enum(['ar', 'en']).default('ar'),
+});
+
+imagingAndAiRouter.post(
+  '/ai-engine/specialty-suite/pharmacist-rx-check',
+  requireAnyPermission(['pharmacy:read', 'prescriptions:read', 'emr:read']),
+  requirePermission('ai:use'),
+  async (req: AuthRequest, res) => {
+    try {
+      const tenantId = req.authContext!.tenantId!;
+      const ctx = req.authContext!;
+      const parsed = pharmacistRxCheckSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'معرف الوصفة الطبية غير صالح.' });
+        return;
+      }
+
+      const checkResult = await executePharmacistPrescriptionSafetyCheck({
+        tenantId,
+        ctx,
+        prescriptionId: parsed.data.prescriptionId,
+        language: parsed.data.language,
+        ipAddress: req.ip ?? null,
+      });
+
+      res.json(checkResult);
+    } catch (error) {
+      console.error('POST /api/ai-engine/specialty-suite/pharmacist-rx-check error:', error);
+      const msg =
+        error instanceof Error ? error.message : 'تعذر تنفيذ فحص السلامة الصيدلاني للوصفة.';
+      const status = msg.includes('غير موجود') ? 404 : 500;
+      res.status(status).json({ error: msg });
+    }
+  },
+);
+
 

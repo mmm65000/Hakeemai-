@@ -1335,3 +1335,257 @@ export function evaluateRadiologyContrastSafety(input: {
     recommendationsAr,
   };
 }
+
+export function evaluateEntCentorAndAudiometry(input: {
+  ageYears: number;
+  hasTonsillarExudate: boolean;
+  hasTenderAnteriorCervicalNodes: boolean;
+  hasFeverOver38: boolean;
+  absenceOfCough: boolean;
+  pta500HzDb: number;
+  pta1000HzDb: number;
+  pta2000HzDb: number;
+  pta4000HzDb: number;
+}): {
+  modifiedCentorScore: number;
+  strepAntibioticGuidanceAr: string;
+  ptaAverageDbHl: number;
+  hearingClassificationAr: string;
+  hearingGradeCode: 'NORMAL' | 'MILD' | 'MODERATE' | 'MODERATELY_SEVERE' | 'SEVERE_PROFOUND';
+} {
+  const age = Math.max(1, Math.min(100, Number(input.ageYears) || 25));
+  let centor = 0;
+  if (input.hasTonsillarExudate) centor += 1;
+  if (input.hasTenderAnteriorCervicalNodes) centor += 1;
+  if (input.hasFeverOver38) centor += 1;
+  if (input.absenceOfCough) centor += 1;
+  if (age >= 3 && age <= 14) centor += 1;
+  else if (age >= 45) centor -= 1;
+
+  let strepAntibioticGuidanceAr = '';
+  if (centor <= 1) {
+    strepAntibioticGuidanceAr =
+      'احتمال التهاب اللوز العقدي منخفض (<10%) — لا يوصى بمضاد حيوي روتيني ولا بمسحة بلعوم؛ يُكتفى بالعلاج الداعم والمسكنات.';
+  } else if (centor <= 3) {
+    strepAntibioticGuidanceAr =
+      'احتمال متوسط لالتهاب البلعوم العقدي GAS (15–35%) — يوصى بإجراء اختبار المستضد السريع RADT أو مزرعة حلق والبدء بالمضاد فقط عند الإيجابية.';
+  } else {
+    strepAntibioticGuidanceAr =
+      'احتمال مرتفع لالتهاب اللوز البكتيري العقدي (>50%) — يوصى بفحص RADT أو البدء التجريبي بالبنسلين / أموكسيسيلين (أو بديل آمن عند الحساسية).';
+  }
+
+  const f500 = Math.max(-10, Math.min(120, Number(input.pta500HzDb) || 15));
+  const f1000 = Math.max(-10, Math.min(120, Number(input.pta1000HzDb) || 15));
+  const f2000 = Math.max(-10, Math.min(120, Number(input.pta2000HzDb) || 20));
+  const f4000 = Math.max(-10, Math.min(120, Number(input.pta4000HzDb) || 20));
+  const ptaAverageDbHl = Number(((f500 + f1000 + f2000 + f4000) / 4).toFixed(1));
+
+  let hearingGradeCode: 'NORMAL' | 'MILD' | 'MODERATE' | 'MODERATELY_SEVERE' | 'SEVERE_PROFOUND' =
+    'NORMAL';
+  let hearingClassificationAr = 'سمع طبيعي ضمن الحدود المرجعية (<= 25 dB HL)';
+
+  if (ptaAverageDbHl > 70) {
+    hearingGradeCode = 'SEVERE_PROFOUND';
+    hearingClassificationAr =
+      'ضعف سمع شديد إلى عميق (> 70 dB HL) — يستوجب تقييم معينات سمعية متقدمة أو زراعة قوقعة وتصوير عظم الصدغ.';
+  } else if (ptaAverageDbHl > 55) {
+    hearingGradeCode = 'MODERATELY_SEVERE';
+    hearingClassificationAr =
+      'ضعف سمع متوسط إلى شديد (56–70 dB HL) — يوصى بتأهيل سمعي ومعينة سمعية رقمية مع قياس ضغط الأذن الوسطى.';
+  } else if (ptaAverageDbHl > 40) {
+    hearingGradeCode = 'MODERATE';
+    hearingClassificationAr =
+      'ضعف سمع متوسط (41–55 dB HL) — يؤثر على تمييز الكلام اليومي ويستدعي تحديد النوع (توصيلي أم حسي عصبي).';
+  } else if (ptaAverageDbHl > 25) {
+    hearingGradeCode = 'MILD';
+    hearingClassificationAr =
+      'ضعف سمع خفيف (26–40 dB HL) — متابعة مخطط السمع وضغط الأذن Tympanometry لاستبعاد انصباب الأذن الوسطى.';
+  }
+
+  return {
+    modifiedCentorScore: centor,
+    strepAntibioticGuidanceAr,
+    ptaAverageDbHl,
+    hearingClassificationAr,
+    hearingGradeCode,
+  };
+}
+
+export function evaluateDermLaserAndIsotretinoin(input: {
+  fitzpatrickType: 1 | 2 | 3 | 4 | 5 | 6;
+  isTannedOrRecentSun: boolean;
+  weightKg: number;
+  dailyDoseMg: number;
+  completedDays: number;
+}): {
+  recommendedLaserWavelengthAr: string;
+  pihRiskLevel: 'LOW' | 'MODERATE' | 'HIGH';
+  laserSafetyNotesAr: string[];
+  targetCumulativeMinMg: number;
+  targetCumulativeMaxMg: number;
+  achievedCumulativeMg: number;
+  remainingDaysTo120MgKg: number;
+} {
+  const fitz = Math.max(1, Math.min(6, Math.round(Number(input.fitzpatrickType) || 3))) as
+    | 1
+    | 2
+    | 3
+    | 4
+    | 5
+    | 6;
+  const weight = Math.max(25, Math.min(180, Number(input.weightKg) || 65));
+  const dailyDose = Math.max(5, Math.min(120, Number(input.dailyDoseMg) || 40));
+  const days = Math.max(0, Math.min(730, Math.round(Number(input.completedDays) || 0)));
+
+  let recommendedLaserWavelengthAr = 'Alexandrite 755nm أو Diode 810nm مع تبريد قياسي';
+  let pihRiskLevel: 'LOW' | 'MODERATE' | 'HIGH' = 'LOW';
+  const laserSafetyNotesAr: string[] = [];
+
+  if (fitz >= 5) {
+    recommendedLaserWavelengthAr = 'Long-Pulsed Nd:YAG 1064nm حصرياً بنبضة طويلة وتبريد نشط';
+    pihRiskLevel = 'HIGH';
+    laserSafetyNotesAr.push(
+      'بشرة داكنة (Fitzpatrick V–VI): تجنب Alexandrite 755nm و IPL تماماً لخطر الحروق والتصبغ التالي للالتهاب PIH.',
+    );
+  } else if (fitz === 4) {
+    recommendedLaserWavelengthAr = 'Nd:YAG 1064nm أو Diode 810nm بطاقة محافظة ونبضة ممتدة';
+    pihRiskLevel = 'MODERATE';
+    laserSafetyNotesAr.push(
+      'بشرة حنطية متوسط/داكنة (Fitzpatrick IV): يلزم اختبار نبضة تجريبية (Test Spot) وواقي شمس SPF 50+ منتظم.',
+    );
+  } else {
+    laserSafetyNotesAr.push('بشرة فاتحة إلى متوسطة (Fitzpatrick I–III): استجابة ممتازة مع التزام التبريد الموضعي.');
+  }
+
+  if (input.isTannedOrRecentSun) {
+    pihRiskLevel = 'HIGH';
+    laserSafetyNotesAr.push(
+      'تنبيه اسمرار شمسي حديث: يُؤجل إجراء الليزر 2–4 أسابيع لتفادي امتصاص الميلانين السطحي وحدوث تصبغات أو حروق.',
+    );
+  }
+
+  const targetCumulativeMinMg = Math.round(weight * 120);
+  const targetCumulativeMaxMg = Math.round(weight * 150);
+  const achievedCumulativeMg = Math.round(dailyDose * days);
+  const remainingMg = Math.max(0, targetCumulativeMinMg - achievedCumulativeMg);
+  const remainingDaysTo120MgKg = Math.ceil(remainingMg / dailyDose);
+
+  return {
+    recommendedLaserWavelengthAr,
+    pihRiskLevel,
+    laserSafetyNotesAr,
+    targetCumulativeMinMg,
+    targetCumulativeMaxMg,
+    achievedCumulativeMg,
+    remainingDaysTo120MgKg,
+  };
+}
+
+export function evaluatePhysioRehabRecovery(input: {
+  activeRomDeg: number;
+  normalTargetRomDeg: number;
+  vasPainInitial: number;
+  vasPainCurrent: number;
+  mmtStrengthGrade: number;
+  patientAgeYears: number;
+  restingHrBpm: number;
+}): {
+  romRecoveryPercent: number;
+  romDeficitDeg: number;
+  vasImprovementDelta: number;
+  functionalPhaseAr: string;
+  aerobicTargetHrMinBpm: number;
+  aerobicTargetHrMaxBpm: number;
+} {
+  const targetRom = Math.max(15, Math.min(220, Number(input.normalTargetRomDeg) || 135));
+  const activeRom = Math.max(0, Math.min(220, Number(input.activeRomDeg) || 95));
+  const romRecoveryPercent = Math.min(100, Math.round((activeRom / targetRom) * 100));
+  const romDeficitDeg = Math.max(0, Math.round(targetRom - activeRom));
+
+  const vasInit = Math.max(0, Math.min(10, Number(input.vasPainInitial) || 7));
+  const vasCurr = Math.max(0, Math.min(10, Number(input.vasPainCurrent) || 3));
+  const vasImprovementDelta = Number((vasInit - vasCurr).toFixed(1));
+
+  const mmt = Math.max(0, Math.min(5, Math.round(Number(input.mmtStrengthGrade) || 4)));
+  const age = Math.max(12, Math.min(95, Number(input.patientAgeYears) || 40));
+  const rhr = Math.max(40, Math.min(120, Number(input.restingHrBpm) || 72));
+
+  let functionalPhaseAr = '';
+  if (romRecoveryPercent >= 85 && mmt >= 4 && vasCurr <= 2) {
+    functionalPhaseAr =
+      'مرحلة التقوية الوظيفية المتقدمة والعودة التدريجية للنشاط الكامل (ROM >= 85% و MMT >= 4/5).';
+  } else if (romRecoveryPercent >= 60 && mmt >= 3) {
+    functionalPhaseAr =
+      'مرحلة استعادة المدى الحركي النشط والتقوية متدرجة المقاومة (Active-Assisted to Isotonic Phase).';
+  } else {
+    functionalPhaseAr =
+      'المرحلة الحادة / الحماية والتحكم بالألم والوذمة مع تمارين مدى حركي سلبي لطيف (Protection & PROM).';
+  }
+
+  // Karvonen target aerobic rehab heart rate zone (50% - 70% HR Reserve)
+  const maxHr = Math.max(rhr + 20, 220 - age);
+  const hrReserve = maxHr - rhr;
+  const aerobicTargetHrMinBpm = Math.round(rhr + hrReserve * 0.5);
+  const aerobicTargetHrMaxBpm = Math.round(rhr + hrReserve * 0.7);
+
+  return {
+    romRecoveryPercent,
+    romDeficitDeg,
+    vasImprovementDelta,
+    functionalPhaseAr,
+    aerobicTargetHrMinBpm,
+    aerobicTargetHrMaxBpm,
+  };
+}
+
+export function classifyInvestigationOrderType(rawItem: string):
+  | {
+      orderType: 'RADIOLOGY';
+      modality: string;
+      bodyRegion: string;
+    }
+  | {
+      orderType: 'LAB';
+      testName: string;
+      category: string;
+    } {
+  const cleaned = rawItem.trim().replace(/^[•\-*\d.)\s]+/, '').trim();
+  const lower = cleaned.toLowerCase();
+
+  const isMri = /\bmri\b|رنين مغناطيسي|اشعة رنين|أشعة رنين/.test(lower);
+  const isCt = /\bct\b|مقطعية|اشعة مقطعية|أشعة مقطعية|\bcbct\b/.test(lower);
+  const isUs =
+    /ultrasound|سونار|موجات فوق صوتية|دوبلر|doppler|ايكو|إيكو|\becho\b|echocardiogra/.test(lower);
+  const isOctOrFundus = /\boct\b|قاع العين|تصوير شبكية|fundus/.test(lower);
+  const isXray =
+    /x-ray|xray|أشعة سينية|اشعة سينية|أشعة عادية|اشعة عادية|بانوراما|panoram|mammogra|ماموجرام|اشعة صدر|أشعة صدر|chest radiograph/.test(
+      lower,
+    );
+
+  if (isMri || isCt || isUs || isOctOrFundus || isXray) {
+    let modality = 'X-Ray (أشعة عادية)';
+    if (isMri) modality = 'MRI (رنين مغناطيسي)';
+    else if (isCt) modality = 'CT (أشعة مقطعية)';
+    else if (isUs) modality = 'Ultrasound (سونار / إيكو)';
+    else if (isOctOrFundus) modality = 'OCT / Fundus (تصوير شبكية)';
+
+    return {
+      orderType: 'RADIOLOGY',
+      modality,
+      bodyRegion: cleaned.slice(0, 140) || 'المنطقة المحددة سريرياً',
+    };
+  }
+
+  let category = 'تحاليل الدم والكيمياء';
+  if (/بول|urine|زلال/.test(lower)) category = 'تحاليل البول والكلى';
+  else if (/مزرعة|culture|مسحة|swab|\bpcr\b/.test(lower)) category = 'ميكروبيولوجي ومزارع';
+  else if (/هرمون|tsh|ft4|hba1c|سكر|غدة|فيتامين/.test(lower)) category = 'هرمونات وغدد صماء';
+  else if (/تخطيط|ecg|سمع|audiomet/.test(lower)) category = 'فحوصات تشخيصية تخصصية';
+
+  return {
+    orderType: 'LAB',
+    testName: cleaned.slice(0, 180) || 'تحليل مخبري تخصصي',
+    category,
+  };
+}
+
